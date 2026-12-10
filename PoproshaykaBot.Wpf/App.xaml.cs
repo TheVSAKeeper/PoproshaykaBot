@@ -85,7 +85,9 @@ public partial class App : Application
     private volatile bool _mcpStopFailed;
     private AppExitReason _exitReason = AppExitReason.None;
     private string? _startupErrorDetails;
-    private CancellationTokenSource? _themeUpdatesCts;
+    private CancellationTokenSource? _startupWorkCts;
+
+    private Task _startupDonationRead = Task.CompletedTask;
 
     internal static bool IsFatalShutdown => Volatile.Read(ref _fatalErrorHandled) == 1;
 
@@ -383,9 +385,15 @@ public partial class App : Application
 
                 if (!IsHeadless && !IsGallery)
                 {
-                    _themeUpdatesCts = new CancellationTokenSource();
+                    _startupWorkCts = new CancellationTokenSource();
+                    var handle = new System.Windows.Interop.WindowInteropHelper(MainWindow).Handle;
+                    var archive = _services.GetRequiredService<PoproshaykaBot.Core.Donations.DonateStreamArchive>();
+                    var logger = _services.GetRequiredService<ILogger<DonationsPageViewModel>>();
+                    var donations = _services.GetRequiredService<DonationsPageViewModel>();
+                    _startupDonationRead = Task.WhenAll(donations.RestoreLiveAsync(_startupWorkCts.Token), donations.CatchUpOnStartupAsync(
+                        (account, token) => DonateStreamStartupReader.ReadAsync(handle, archive, account, logger, token), _startupWorkCts.Token));
                     var themeUpdates = _services.GetRequiredService<ThemePackUpdateService>();
-                    var themeUpdatesToken = _themeUpdatesCts.Token;
+                    var themeUpdatesToken = _startupWorkCts.Token;
                     _ = UiAsync.RunGuardedAsync(
                         async () =>
                         {
@@ -437,9 +445,9 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         _memoryWatchdog?.Dispose();
-        _themeUpdatesCts?.Cancel();
-        _themeUpdatesCts?.Dispose();
-        _themeUpdatesCts = null;
+        _startupWorkCts?.Cancel();
+        _startupWorkCts?.Dispose();
+        _startupWorkCts = null;
 
         var stoppedCleanly = true;
 
@@ -679,6 +687,16 @@ public partial class App : Application
         services.AddSingleton<ChatMessageImageProvider>();
         services.AddSingleton<ChatModerationRequests>();
         services.AddSingleton<StreamHistoryPageViewModel>();
+        services.AddSingleton(static _ => new PoproshaykaBot.Core.Donations.DonateStreamArchive(AppPaths.Combine("donations", "donate-stream")));
+        services.AddSingleton(static provider =>
+        {
+            var archive = provider.GetRequiredService<PoproshaykaBot.Core.Donations.DonateStreamArchive>();
+            var logger = provider.GetRequiredService<ILogger<DonationsPageViewModel>>();
+            return new DonationsPageViewModel(archive, () => Views.Dialogs.DonateStreamHistoryWindow.Import(archive, logger),
+                provider.GetRequiredService<ShellPreferences>(), new DonateStreamLiveFeed((account, ready, received, token) =>
+                    DonateStreamCabinetLive.ListenAsync(new System.Windows.Interop.WindowInteropHelper(Current.MainWindow).Handle,
+                        logger, account, ready, received, token)));
+        });
         services.AddSingleton<CommandsPageViewModel>();
         services.AddSingleton<BotMessagingNavigation>();
         services.AddSingleton<AutoMessagesPageViewModel>();
@@ -806,6 +824,21 @@ public partial class App : Application
         ReportConfiguration(provider);
 
         return provider;
+    }
+
+    internal async Task StopStartupWorkBeforeExitAsync()
+    {
+        if (_startupWorkCts is null) return;
+        await _startupWorkCts.CancelAsync();
+        if (_services is not null) await _services.GetRequiredService<DonationsPageViewModel>().Live.StopAsync();
+        try
+        {
+            await _startupDonationRead.WaitAsync(ShutdownDeadlines.SoftDeadline);
+        }
+        catch (TimeoutException exception)
+        {
+            HostLog.Warning(exception, "Догрузка донатов не завершилась до выхода приложения");
+        }
     }
 
     internal async Task StopMcpBeforeExitAsync()

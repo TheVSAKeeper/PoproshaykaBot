@@ -156,7 +156,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         BotMessagingNavigation? botMessagingNavigation = null,
         AutoBroadcastIndicatorViewModel? autoBroadcastIndicator = null,
         TimeProvider? timeProvider = null,
-        LiveViewersIndicatorViewModel? liveViewers = null)
+        LiveViewersIndicatorViewModel? liveViewers = null,
+        DonationsPageViewModel? donations = null)
         : base(modal)
     {
         _unsavedChangesPrompt = unsavedChangesPrompt;
@@ -240,6 +241,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
 
         Sections.Add(_statisticsSection);
         Sections.Add(_streamHistorySection);
+        if (donations is not null) Sections.Add(new("Донаты", PackIconLucideKind.Gift, donations, key: SectionKeys.Donations));
         Sections.Add(_commandsSection);
         Sections.Add(new("Логи", PackIconLucideKind.ScrollText, logsPage, key: SectionKeys.Logs) { StartsGroup = true });
         Sections.Add(new("Диагностика", PackIconLucideKind.Gauge, diagnosticsPage, key: SectionKeys.Diagnostics));

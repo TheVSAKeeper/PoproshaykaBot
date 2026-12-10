@@ -18,6 +18,10 @@ public static class SettingsKeys
     public const string ChatFeedAnimateEmotes = "ui.chat_feed.animate_emotes";
     public const string LegacyImportDismissed = "ui.migration.legacy_import_dismissed";
 
+    public const string DonateStreamAccountNamePrefix = "ui.donations.account_name.";
+    public const string DonateStreamLiveAccount = "ui.donations.live_account";
+    public const string DonateStreamStartupAccount = "ui.donations.startup_account";
+
     public const string StreamTrendMetric = "ui.streams.trend_metric";
     public const string StreamTrendLength = "ui.streams.trend_length";
     public const string StreamTrendVisible = "ui.streams.trend_visible";

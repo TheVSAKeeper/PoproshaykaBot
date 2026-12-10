@@ -10,6 +10,9 @@ namespace PoproshaykaBot.Wpf.Tests.Shell;
 [TestFixture]
 public class GalleryPageCaseTests
 {
+    [OneTimeSetUp]
+    public void RegisterPackUris() => KeepShell.Testing.PackScheme.Ensure();
+
     [Test]
     public void Кейс_с_выбранной_строкой_распознаётся_только_у_своих_страниц()
     {
@@ -121,7 +124,7 @@ public class GalleryPageCaseTests
         {
             Assert.That(arguments.Unknown, Is.Empty);
             Assert.That(arguments.Pages, Is.EqualTo(SectionKeys.Full));
-            Assert.That(SectionKeys.All, Has.Count.EqualTo(8),
+            Assert.That(SectionKeys.All, Has.Count.EqualTo(9),
                 "Набор по умолчанию SectionKeys.All должен оставаться компактным");
         }
     }
