@@ -82,6 +82,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _viewModel.ResetSessionRequested += OnResetSessionRequested;
             _viewModel.ResetPaneSessionRequested += OnResetPaneSessionRequested;
             _viewModel.ClutterScriptChanged += OnClutterScriptChanged;
+            _viewModel.YouTubeModeChanged += OnYouTubeModeChanged;
         }
 
         if (IsVisible)
@@ -158,6 +159,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _viewModel.ResetSessionRequested -= OnResetSessionRequested;
             _viewModel.ResetPaneSessionRequested -= OnResetPaneSessionRequested;
             _viewModel.ClutterScriptChanged -= OnClutterScriptChanged;
+            _viewModel.YouTubeModeChanged -= OnYouTubeModeChanged;
         }
 
         ReleaseBrowser(WebView);
@@ -237,6 +239,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             core.ProcessFailed -= OnProcessFailed;
             core.NavigationStarting -= OnNavigationStarting;
             core.NavigationCompleted -= OnNavigationCompleted;
+            core.DOMContentLoaded -= OnChatDocumentLoaded;
             core.NewWindowRequested -= OnNewWindowRequested;
         }
 
@@ -469,6 +472,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         core.ProcessFailed += OnProcessFailed;
         core.NavigationStarting += OnNavigationStarting;
         core.NavigationCompleted += OnNavigationCompleted;
+        core.DOMContentLoaded += OnChatDocumentLoaded;
 
         if (pane.SupportsClutterBlocking)
         {
@@ -501,6 +505,43 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             StateFor(browser).ClutterScript,
             viewModel.BuildHideClutterScript(),
             exception => viewModel.Logger.LogWarning(exception, "Не удалось применить блокираторы баннеров чата"));
+
+    private void OnChatDocumentLoaded(object? sender, CoreWebView2DOMContentLoadedEventArgs e)
+    {
+        if (BrowserForCore(sender) is { } browser && _viewModel is { UsesYouTubeMode: false })
+        {
+            _ = ApplyYouTubeModeAsync(browser);
+        }
+    }
+
+    private void OnYouTubeModeChanged()
+    {
+        _ = ApplyYouTubeModeAsync(WebView);
+        _ = ApplyYouTubeModeAsync(PlatformWebView);
+    }
+
+    private async Task ApplyYouTubeModeAsync(WebView2 browser)
+    {
+        if (!IsCurrentBrowser(browser)
+            || PaneFor(browser) is not { IsShown: true, Platform: StreamingPlatform.YouTube }
+            || browser.CoreWebView2 is not { } core
+            || _viewModel is not { } viewModel)
+        {
+            return;
+        }
+
+        try
+        {
+            await core.ExecuteScriptAsync(YouTubeChatModeScript.Build(viewModel.PreferredYouTubeMode));
+        }
+        catch (Exception exception)
+        {
+            if (IsCurrentBrowser(browser))
+            {
+                viewModel.Logger.LogDebug(exception, "Не удалось применить режим чата YouTube");
+            }
+        }
+    }
 
     private Task<bool> RegisterThemeScriptAsync(WebView2 browser, ChatDisplayTileViewModel viewModel, bool isDarkTheme) =>
         RegisterDocumentScriptAsync(
