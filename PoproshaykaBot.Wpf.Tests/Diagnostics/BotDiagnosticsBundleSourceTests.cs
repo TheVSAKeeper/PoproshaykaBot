@@ -34,9 +34,11 @@ namespace PoproshaykaBot.Wpf.Tests.Diagnostics;
 [TestFixture]
 public class BotDiagnosticsBundleSourceTests
 {
-    [TestCase("Failed", "ExecutableReplaced")]
-    [TestCase("Completed", "NewVersionRendered")]
-    public async Task Пакет_содержит_этап_и_итог_попытки_после_перезапуска(string result, string stage)
+    [TestCase(UpdateDetailsAction.Install, "Install", "Failed", "ExecutableReplaced")]
+    [TestCase(UpdateDetailsAction.Install, "Install", "Completed", "NewVersionRendered")]
+    [TestCase(UpdateDetailsAction.Dismiss, "ApplyOnExit", "Completed", "NewVersionRendered")]
+    public async Task Пакет_содержит_этап_и_итог_попытки_после_перезапуска(
+        UpdateDetailsAction dialogAction, string recordedAction, string result, string stage)
     {
         var profile = Directory.CreateTempSubdirectory("diagnostics-update-attempt");
         try
@@ -52,7 +54,7 @@ public class BotDiagnosticsBundleSourceTests
             var pending = new PendingUpdate("3.2.6.0", Path.Combine(profile.FullName, "staged.exe"),
                 Path.Combine(profile.FullName, "bot.exe"), "hash");
             original.OpenDialog(candidate, null);
-            original.CloseDialog(candidate, null, UpdateDetailsAction.Install);
+            original.CloseDialog(candidate, dialogAction == UpdateDetailsAction.Dismiss ? pending : null, dialogAction);
             original.BeforeSwap(pending);
             original.Swapped(pending);
 
@@ -80,7 +82,7 @@ public class BotDiagnosticsBundleSourceTests
                 Assert.That(attempt.GetProperty("sourceVersion").GetString(), Is.EqualTo(PoproshaykaBot.Wpf.Bootstrap.AppInfo.Version));
                 Assert.That(attempt.GetProperty("targetVersion").GetString(), Is.EqualTo("3.2.6"));
                 Assert.That(attempt.GetProperty("asset").GetString(), Is.EqualTo(asset));
-                Assert.That(attempt.GetProperty("action").GetString(), Is.EqualTo("Install"));
+                Assert.That(attempt.GetProperty("action").GetString(), Is.EqualTo(recordedAction));
                 Assert.That(attempt.GetProperty("stage").GetString(), Is.EqualTo(stage));
                 Assert.That(attempt.GetProperty("result").GetString(), Is.EqualTo(result));
                 Assert.That(text, Does.Not.Contain(profile.FullName));

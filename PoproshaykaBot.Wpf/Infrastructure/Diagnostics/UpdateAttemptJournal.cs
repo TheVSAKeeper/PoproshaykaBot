@@ -38,10 +38,12 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
             {
                 UpdateDetailsAction.Install => ActionKind.Install,
                 UpdateDetailsAction.OpenReleasePage => ActionKind.OpenReleasePage,
+                UpdateDetailsAction.Reveal => ActionKind.Reveal,
                 _ => ActionKind.Dismiss,
             },
             Stage = attempt.Stage < StageKind.DialogShown ? StageKind.DialogShown : attempt.Stage,
-            Result = action == UpdateDetailsAction.Install ? ResultKind.InProgress : ResultKind.Dismissed,
+            Result = action == UpdateDetailsAction.Install ? ResultKind.InProgress
+                : pending is not null ? ResultKind.WaitingForExit : ResultKind.Dismissed,
         });
     }
 
@@ -84,7 +86,12 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
 
     public void BeforeSwap(PendingUpdate pending)
     {
-        Change(null, pending, attempt => attempt with { Result = ResultKind.InProgress, Failure = null });
+        Change(null, pending, attempt => attempt with
+        {
+            Action = attempt.Action == ActionKind.Install ? ActionKind.Install : ActionKind.ApplyOnExit,
+            Result = ResultKind.InProgress,
+            Failure = null,
+        });
     }
 
     public void Swapped(PendingUpdate pending)
@@ -194,6 +201,8 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
         Dismiss = 3,
         AutomaticDownload = 4,
         OpenReleasePage = 5,
+        ApplyOnExit = 6,
+        Reveal = 7,
     }
 
     private enum StageKind
