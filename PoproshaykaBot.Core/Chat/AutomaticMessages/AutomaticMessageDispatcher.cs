@@ -1,0 +1,282 @@
+﻿using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Broadcast;
+using PoproshaykaBot.Core.Chat.Commands;
+using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
+using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Server;
+using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Twitch.Chat;
+using PoproshaykaBot.Core.YouTube.Streaming;
+using System.Collections.Concurrent;
+
+namespace PoproshaykaBot.Core.Chat.AutomaticMessages;
+
+public sealed class AutomaticMessageDispatcher(
+    AutomaticMessageStore store,
+    IChatPlatformRegistry platforms,
+    PlatformChannelRegistry bindings,
+    ChannelCatalogStore catalog,
+    IBroadcastPlatformTargetsProvider profileTargets,
+    BroadcastProfilesStore profiles,
+    IYouTubeActiveBroadcastSource youtube,
+    IEventBus events,
+    SseService overlay,
+    TimeProvider clock,
+    ILogger<AutomaticMessageDispatcher> logger)
+{
+    private readonly ConcurrentDictionary<Guid, PendingSend> _waiting = new();
+
+    public Guid? GetActiveProfile()
+    {
+        var saved = profiles.Load();
+        return saved.LastAppliedProfileId is { } id && saved.Profiles.Exists(profile => profile.Id == id) ? id : null;
+    }
+
+    public async Task DispatchAsync(AutomaticMessageFact fact, CancellationToken cancellationToken)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var rules = AutomaticMessageSelector.Select(store.Load().Rules, fact);
+        var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact)).ToArray();
+        await Task.WhenAll(deliveries).ConfigureAwait(false);
+    }
+
+    private IEnumerable<Task> DispatchRule(AutomaticMessageRule rule, AutomaticMessageFact fact)
+    {
+        var evt = AutomaticMessageCatalog.Find(rule.Trigger);
+        if (evt is null)
+        {
+            yield break;
+        }
+
+        var template = MessageTemplate.For(rule.Text);
+        if (fact.TemplateValues is { } values)
+        {
+            foreach (var (key, value) in values)
+            {
+                template = template.With(key, value);
+            }
+        }
+
+        var text = template.Render();
+        var channels = rule.Destinations.SelectMany(destination => ResolveChannels(destination, fact)).Distinct().ToArray();
+        var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Chat);
+        foreach (var channel in channels)
+        {
+            var streamId = GetStreamId(channel, fact);
+            var origin = ResolveOrigin(channel, fact, streamId);
+            yield return SendAsync(new(rule, fact, channel, streamId, text, evt.SendCategory, mark), origin,
+                mayWait: rule.Unavailable == AutomaticMessageUnavailable.WaitForChat);
+        }
+
+        if (rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.Overlay)
+            && (!string.IsNullOrWhiteSpace(text) || OverlayImageStore.IsId(rule.ImageId)))
+        {
+            yield return PublishOverlayAsync(rule, fact, text);
+        }
+    }
+
+    private IEnumerable<ChannelKey> ResolveChannels(AutomaticMessageDestination destination, AutomaticMessageFact fact)
+    {
+        switch (destination.Kind)
+        {
+            case AutomaticMessageDestinationKind.SourceChat when fact.SourceChannel is { } origin:
+                yield return origin;
+                break;
+            case AutomaticMessageDestinationKind.Channel when destination.Channel is { IsValid: true } channel:
+                yield return channel;
+                break;
+            case AutomaticMessageDestinationKind.ProfileChats:
+                foreach (var id in profileTargets.GetTargetPlatforms())
+                {
+                    if (GetSelectedChannel(id) is { } profileChannel)
+                    {
+                        yield return profileChannel;
+                    }
+                }
+
+                break;
+            case AutomaticMessageDestinationKind.ConnectedChats:
+                foreach (var platform in platforms.GetConnected())
+                {
+                    if (GetSelectedChannel(platform.Id) is { } connectedChannel)
+                    {
+                        yield return connectedChannel;
+                    }
+                }
+
+                break;
+        }
+    }
+
+    public ChannelKey? GetSelectedChannel(StreamingPlatform platform) =>
+        bindings.GetBinding(platform)?.Key ?? catalog.GetActiveChannel(platform)?.Key;
+
+    public string? GetStreamId(ChannelKey channel, AutomaticMessageFact? fact = null)
+    {
+        if (fact?.SourceChannel == channel && fact.SourceStreamId is { } source)
+        {
+            return source;
+        }
+
+        if (channel.Platform == StreamingPlatform.YouTube)
+        {
+            var broadcast = youtube.GetActiveBroadcast(channel);
+            return string.Equals(broadcast?.ChannelId, channel.ChannelId, StringComparison.Ordinal) ? broadcast?.VideoId : null;
+        }
+
+        return bindings.GetBinding(channel.Platform)?.Key == channel ? platforms.Find(channel.Platform)?.StreamStatus.CurrentStream?.Id : null;
+    }
+
+    internal Task RetryWaitingAsync(StreamingPlatform platform)
+    {
+        return Task.WhenAll(_waiting.Where(entry => entry.Value.Channel.Platform == platform)
+            .Select(entry => ResumeAsync(entry.Key, entry.Value)));
+    }
+
+    internal Task FinishWaitingAsync(StreamingPlatform platform, string? channelId, DateTimeOffset endedAt)
+    {
+        var channel = ChannelKey.FromId(platform, channelId) ?? GetSelectedChannel(platform);
+        return Task.WhenAll(_waiting
+            .Where(entry => entry.Value.Channel == channel && entry.Value.Fact.ObservedAt <= endedAt)
+            .Select(entry => CancelWaitingAsync(entry.Key)));
+    }
+
+    private Task ResumeAsync(Guid attempt, PendingSend item)
+    {
+        var currentStream = GetStreamId(item.Channel);
+        if (currentStream is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        if (!string.Equals(item.StreamId, currentStream, StringComparison.Ordinal))
+        {
+            return CancelWaitingAsync(attempt);
+        }
+
+        var origin = ResolveOrigin(item.Channel, item.Fact, item.StreamId);
+        return origin is not null && _waiting.TryRemove(attempt, out _)
+            ? SendAsync(item, origin, mayWait: true)
+            : Task.CompletedTask;
+    }
+
+    private Task CancelWaitingAsync(Guid attempt)
+    {
+        if (!_waiting.TryRemove(attempt, out var item))
+        {
+            return Task.CompletedTask;
+        }
+
+        var label = catalog.ResolveDisplayName(item.Channel) ?? item.Channel.ChannelId;
+        return ReportAsync(item.Rule, item.Fact, item.Channel, label, AutomaticMessageOutcome.Skipped, "Исходный эфир завершился");
+    }
+
+    private ChatOrigin? ResolveOrigin(ChannelKey channel, AutomaticMessageFact fact, string? streamId)
+    {
+        if (channel == fact.SourceChannel && !string.IsNullOrWhiteSpace(fact.SourceChatId))
+        {
+            return new(channel, fact.SourceChatId);
+        }
+
+        if (channel == fact.SourceChannel && fact.Trigger == AutomaticMessageTrigger.ObsOutputStopped)
+        {
+            return null;
+        }
+
+        if (channel.Platform == StreamingPlatform.YouTube)
+        {
+            var broadcast = youtube.GetActiveBroadcast(channel);
+            return !string.IsNullOrWhiteSpace(broadcast?.LiveChatId)
+                && string.Equals(broadcast.ChannelId, channel.ChannelId, StringComparison.Ordinal)
+                && (streamId is null || string.Equals(streamId, broadcast.VideoId, StringComparison.Ordinal))
+                ? new(channel, broadcast.LiveChatId)
+                : null;
+        }
+
+        return bindings.GetBinding(channel.Platform) is { } binding && binding.Key == channel
+            ? new(channel, binding.Key.ChannelId)
+            : null;
+    }
+
+    private async Task SendAsync(PendingSend item, ChatOrigin? origin, bool mayWait)
+    {
+        var label = catalog.ResolveDisplayName(item.Channel) ?? item.Channel.ChannelId;
+        var result = new ChatAccountSendResult(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable);
+        try
+        {
+            if (platforms.TryGet(item.Channel.Platform, out var platform) && platform.IsEnabled)
+            {
+                var send = origin is not null && (platform.IsConnected || item.Fact.Trigger == AutomaticMessageTrigger.ObsOutputStopped)
+                    ? platform.Messenger.SendTrackedTo(origin, item.Text, item.Category, item.Mark)
+                    : new(ChatEnqueueResult.NotConnected);
+
+                if (mayWait && send.EnqueueResult == ChatEnqueueResult.NotConnected && send.Delivery is null
+                    && !string.IsNullOrWhiteSpace(item.StreamId)
+                    && string.Equals(item.StreamId, GetStreamId(item.Channel), StringComparison.Ordinal))
+                {
+                    _waiting.TryAdd(Guid.NewGuid(), item);
+                    return;
+                }
+
+                result = send.Delivery is { } delivery ? await delivery.ConfigureAwait(false) : new(send.EnqueueResult);
+            }
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Не удалось подтвердить автосообщение «{Rule}» для {Destination}", item.Rule.Name, label);
+            result = new(ChatEnqueueResult.Queued, ChatDeliveryStatus.Unconfirmed);
+        }
+
+        var (outcome, detail) = Describe(result);
+        await ReportAsync(item.Rule, item.Fact, item.Channel, label, outcome, detail).ConfigureAwait(false);
+    }
+
+    private Task PublishOverlayAsync(AutomaticMessageRule rule, AutomaticMessageFact fact, string text)
+    {
+        var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Overlay).WithImage(rule.ImageId);
+        var platform = fact.SourceChannel?.Platform ?? StreamingPlatform.Twitch;
+        overlay.AddChatMessage(new ChatMessageData
+        {
+            Platform = platform,
+            Channel = fact.SourceChannel?.ChannelId ?? string.Empty,
+            ChannelId = fact.SourceChannel?.ChannelId ?? string.Empty,
+            MessageId = $"automatic:{Guid.NewGuid():N}",
+            Timestamp = clock.GetUtcNow().UtcDateTime,
+            DisplayName = platforms.Find(platform)?.BotIdentity?.DisplayName ?? "Бот",
+            Message = text,
+            MessageType = ChatMessageType.BotResponse,
+            CommandResponse = mark,
+            IsBot = true,
+        });
+        return ReportAsync(rule, fact, null, "Оверлей OBS", AutomaticMessageOutcome.Accepted, "Передано в оверлей");
+    }
+
+    private Task ReportAsync(
+        AutomaticMessageRule rule, AutomaticMessageFact fact, ChannelKey? channel, string destination,
+        AutomaticMessageOutcome outcome, string detail)
+    {
+        logger.LogInformation("Автосообщение «{Rule}» ({RuleId}), событие {Trigger} в {SourceTime:O}, адресат {Platform} · {Destination} ({ChannelId}): {Result}",
+            rule.Name, rule.Id, fact.Trigger, fact.ObservedAt, channel?.Platform, destination, channel?.ChannelId, detail);
+        return events.PublishAsync(new AutomaticMessageDelivered(rule.Id, rule.Name, fact.Trigger, fact.ObservedAt, channel, destination, outcome, detail));
+    }
+
+    private static (AutomaticMessageOutcome Outcome, string Detail) Describe(ChatAccountSendResult result) =>
+        result.DeliveryStatus switch
+        {
+            ChatDeliveryStatus.Sent => (AutomaticMessageOutcome.Accepted, "Площадка приняла сообщение"),
+            ChatDeliveryStatus.ChatUnavailable => (AutomaticMessageOutcome.Skipped, "Чат эфира недоступен или закрыт"),
+            ChatDeliveryStatus.Unconfirmed => (AutomaticMessageOutcome.Unknown, "Площадка не подтвердила результат"),
+            ChatDeliveryStatus.AuthorizationRequired => (AutomaticMessageOutcome.Rejected, "Нет разрешения на отправку в чат"),
+            ChatDeliveryStatus.Rejected => (AutomaticMessageOutcome.Rejected, "Площадка отклонила сообщение"),
+            ChatDeliveryStatus.None when result.EnqueueResult == ChatEnqueueResult.Queued =>
+                (AutomaticMessageOutcome.Unknown, "Площадка не подтвердила результат"),
+            ChatDeliveryStatus.None when result.EnqueueResult == ChatEnqueueResult.NotConnected =>
+                (AutomaticMessageOutcome.Skipped, "Чат эфира не подключён"),
+            _ => (AutomaticMessageOutcome.Rejected, ChatEnqueueResults.DescribeRefusal(result.EnqueueResult)),
+        };
+
+    private sealed record PendingSend(
+        AutomaticMessageRule Rule, AutomaticMessageFact Fact, ChannelKey Channel, string? StreamId,
+        string Text, ChatSendCategory Category, CommandResponseMark Mark);
+}

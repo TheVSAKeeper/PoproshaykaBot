@@ -77,4 +77,6 @@ public sealed record AutomaticMessageFact(
     string? SourceChatId = null,
     string? ObsOutputName = null,
     bool? PrimaryTwitchOutputActive = null,
-    Guid? TimerRuleId = null);
+    Guid? TimerRuleId = null,
+    string? SourceStreamId = null,
+    IReadOnlyDictionary<string, string>? TemplateValues = null);

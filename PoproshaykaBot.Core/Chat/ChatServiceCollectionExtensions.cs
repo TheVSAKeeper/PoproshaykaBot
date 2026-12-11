@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.Display;
 using PoproshaykaBot.Core.Chat.History;
@@ -61,6 +62,7 @@ public static class ChatServiceCollectionExtensions
         services.AddSingleton<IChatPlatform, TwitchChatPlatform>();
         services.AddSingleton<IChatPlatformRegistry, ChatPlatformRegistry>();
         services.AddSingleton<IBroadcastMessenger, BroadcastMessenger>();
+        services.AddSingleton<AutomaticMessageDispatcher>();
 
         services.AddSingleton<AudienceTracker>();
 

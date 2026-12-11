@@ -1,14 +1,21 @@
 ﻿using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
+using PoproshaykaBot.Core.Broadcast;
+using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Infrastructure.Events;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Obs;
 using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Server;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Obs;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Streaming.Switching;
+using PoproshaykaBot.Core.Twitch.Chat;
+using PoproshaykaBot.Core.YouTube.Streaming;
 using System.Text.Json;
 
 namespace PoproshaykaBot.Core.Tests.Obs;
@@ -21,6 +28,94 @@ public sealed class ObsOutputChannelBinderTests
     private ObsIntegrationStore _obsStore = null!;
     private ChannelCatalogStore _catalogStore = null!;
     private FakeObsClient _obsClient = null!;
+
+    [TestCase(true, true, "Образование", 1)]
+    [TestCase(false, true, "Образование", 0)]
+    [TestCase(true, false, "Образование", 0)]
+    [TestCase(true, true, "Другой выход", 0)]
+    public async Task ConfirmedStop_UsesTheBoundEducationChat(
+        bool primaryActive, bool sameConnection, string outputName, int expected)
+    {
+        var ct = CancellationToken.None;
+        var education = new ChannelKey(StreamingPlatform.YouTube, "education");
+        var game = new ChannelKey(StreamingPlatform.YouTube, "game");
+        _catalogStore.Mutate(settings =>
+        {
+            settings.Channels =
+            [
+                new() { Platform = StreamingPlatform.Twitch, ChannelId = "twitch", IsConfigured = true, ObsOutputName = "primary" },
+                new() { Platform = education.Platform, ChannelId = education.ChannelId, DisplayName = "Образование",
+                    IsConfigured = true, ObsOutputName = "Образование" },
+                new() { Platform = game.Platform, ChannelId = game.ChannelId, IsConfigured = true, ObsOutputName = "Игра" },
+            ];
+            settings.Platforms = [new() { Platform = game.Platform, ActiveChannelId = game.ChannelId }];
+        });
+        _obsStore.Save(new ObsIntegrationSettings { Enabled = true });
+        var app = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings.json"));
+        var polls = new PollsStore(filePath: Path.Combine(_tempDir, "polls.json"));
+        var rules = new AutomaticMessageStore(app, polls, filePath: Path.Combine(_tempDir, "automatic-messages.json"));
+        const string message = "Продолжение: https://youtube.com/@games";
+        rules.Mutate(settings => settings.Rules.Add(new()
+        {
+            Name = "Приглашение",
+            Trigger = AutomaticMessageTrigger.ObsOutputStopped,
+            ObsOutputName = "Образование",
+            Text = message,
+            Conditions = new() { RequirePrimaryTwitchOutput = true },
+            Destinations = [new(AutomaticMessageDestinationKind.SourceChat)],
+        }));
+
+        var youtube = Substitute.For<IYouTubeActiveBroadcastSource>();
+        youtube.GetActiveBroadcast(education).Returns(
+            new YouTubeBroadcastSummary("video-a", education.ChannelId, "Образование", "chat-a", "Live", DateTimeOffset.UnixEpoch));
+        var platform = Substitute.For<IChatPlatform>();
+        platform.Id.Returns(StreamingPlatform.YouTube);
+        platform.IsEnabled.Returns(true);
+        var messenger = Substitute.For<IPlatformMessenger>();
+        platform.Messenger.Returns(messenger);
+        messenger.SendTrackedTo(Arg.Any<ChatOrigin>(), message, ChatSendCategory.EventNotification, Arg.Any<CommandResponseMark>())
+            .Returns(new TrackedChatSend(ChatEnqueueResult.Queued, Task.FromResult(
+                new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent))));
+        var profiles = new BroadcastProfilesStore(filePath: Path.Combine(_tempDir, "profiles.json"));
+        var options = new SseChannelOptions();
+        await using var overlay = new SseService(app,
+            new ObsChatStore(_eventBus, filePath: Path.Combine(_tempDir, "overlay.json")),
+            NullLogger<SseService>.Instance, options, new SseClientRegistry(), new SseDropMetrics());
+        var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([platform]), new PlatformChannelRegistry(),
+            _catalogStore, new DefaultBroadcastPlatformTargetsProvider(), profiles, youtube, _eventBus, overlay,
+            TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance);
+        var delivered = new TaskCompletionSource<AutomaticMessageDelivered>(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var sub = _eventBus.Subscribe<AutomaticMessageDelivered>(outcome => delivered.TrySetResult(outcome));
+        using var binder = new ObsOutputChannelBinder(_obsClient, _obsStore, _catalogStore, NullLogger<ObsOutputChannelBinder>.Instance,
+            eventBus: _eventBus, automaticMessages: dispatcher, youtube: youtube);
+        await _obsClient.ConnectAsync(new("localhost", 4455, string.Empty), ct);
+        await binder.StartAsync(ct);
+
+        _obsClient.Raise("StreamStateChanged", JsonSerializer.SerializeToElement(new { outputActive = primaryActive }));
+        if (!sameConnection)
+        {
+            await _obsClient.DisconnectAsync(ct);
+            await _obsClient.ConnectAsync(new("localhost", 4455, string.Empty), ct);
+        }
+
+        var stopped = JsonSerializer.SerializeToElement(new
+        {
+            outputName, outputActive = false, outputState = "OBS_WEBSOCKET_OUTPUT_STOPPED",
+        });
+        _obsClient.Raise("OutputStateChanged", stopped);
+        _obsClient.Raise("OutputStateChanged", stopped);
+        if (expected > 0)
+        {
+            var outcome = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.That((outcome.Channel, outcome.Outcome), Is.EqualTo(((ChannelKey?)education, AutomaticMessageOutcome.Accepted)));
+        }
+
+        messenger.Received(expected).SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel == education && origin.ChatId == "chat-a"),
+            message, ChatSendCategory.EventNotification, Arg.Any<CommandResponseMark>());
+        messenger.DidNotReceive().SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel != education),
+            Arg.Any<string>(), Arg.Any<ChatSendCategory>(), Arg.Any<CommandResponseMark>());
+        await binder.StopAsync(ct);
+    }
 
     [SetUp]
     public void SetUp()
@@ -464,6 +559,7 @@ public sealed class ObsOutputChannelBinderTests
         public event EventHandler<ObsWebSocketEventArgs>? EventReceived;
 
         public bool IsConnected { get; private set; }
+        public long ConnectionGeneration { get; private set; }
 
         public DateTimeOffset? LastExchangeAt => null;
 
@@ -475,6 +571,7 @@ public sealed class ObsOutputChannelBinderTests
         public Task<ObsConnectionSnapshot> ConnectAsync(ObsConnectionOptions options, CancellationToken cancellationToken)
         {
             IsConnected = true;
+            ConnectionGeneration++;
             return Task.FromResult(new ObsConnectionSnapshot(true, "31.0.0", "5.5.2", null));
         }
 
