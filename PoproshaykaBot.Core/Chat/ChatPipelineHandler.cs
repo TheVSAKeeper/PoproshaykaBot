@@ -245,6 +245,7 @@ public sealed class ChatPipelineHandler :
 
         var commandSettings = response is null ? null : _commandSettingsStore.Load();
         var imageId = commandSettings?.Commands.GetValueOrDefault(canonical)?.OverlayImageId;
+        imageId ??= response?.TemplateImageId;
         if (imageId is null && response?.TemplateKey is { } templateKey) imageId = messages.ImageFor(templateKey);
         var target = commandSettings != null
             ? commandSettings.ResolveResponseTarget(canonical)

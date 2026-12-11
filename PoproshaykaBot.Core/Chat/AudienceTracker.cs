@@ -127,20 +127,19 @@ public sealed class PlatformAudienceTracker(SettingsManager settingsManager)
     public string? CreateFarewell(string userId, string displayName)
     {
         var settings = settingsManager.Current.Twitch.Messages;
+        return CreateFarewell(userId, displayName, settings.FarewellEnabled ? settings.Farewell : null);
+    }
 
+    public string? CreateFarewell(string userId, string displayName, string? template)
+    {
         _userIdToDisplayName.TryRemove(userId, out _);
 
-        if (!settings.FarewellEnabled)
+        if (string.IsNullOrWhiteSpace(template))
         {
             return null;
         }
 
-        if (string.IsNullOrWhiteSpace(settings.Farewell))
-        {
-            return null;
-        }
-
-        return MessageTemplate.For(settings.Farewell).With(UsernamePlaceholder, displayName).Render();
+        return MessageTemplate.For(template).With(UsernamePlaceholder, displayName).Render();
     }
 
     public string? CreateCollectiveFarewell()

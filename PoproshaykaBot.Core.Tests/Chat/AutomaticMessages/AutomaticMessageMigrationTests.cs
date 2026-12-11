@@ -1,6 +1,8 @@
 ﻿using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.AutomaticMessages;
+using PoproshaykaBot.Core.Chat.Commands;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Polls;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
@@ -127,6 +129,41 @@ public sealed class AutomaticMessageMigrationTests
             Assert.That(reloaded.FarewellCommandRule, Is.Null);
             Assert.That(reloaded.Rules.Select(rule => rule.Id), Does.Contain(copy.Id).And.Not.Contain(original.Id));
         }
+    }
+
+    [Test]
+    public async Task ByeCommandUsesOnlyTheDesignatedFarewellAfterReorderDisableAndDelete()
+    {
+        _settings.Mutate(data =>
+        {
+            data.ChatMessages.FarewellEnabled = true;
+            data.ChatMessages.Farewell = "До встречи, {username}";
+        });
+        var store = Open();
+        var original = store.Load().FarewellCommandRule!;
+        var copy = original with { Id = Guid.NewGuid(), Text = "Пока, {username}" };
+        var command = new ByeCommand(new AudienceTracker(_settings), store);
+        var context = new CommandContext
+        {
+            Platform = StreamingPlatform.Twitch,
+            UserId = "viewer",
+            DisplayName = "Зритель",
+            MessageId = "message",
+        };
+
+        store.Mutate(data => data.Rules.Insert(0, copy));
+        Assert.That((await command.ExecuteAsync(context, default))?.Text, Is.EqualTo("До встречи, Зритель"));
+        store.Mutate(data =>
+        {
+            var index = data.Rules.FindIndex(rule => rule.Id == original.Id);
+            data.Rules[index] = original with { Enabled = false };
+        });
+        Assert.That(await command.ExecuteAsync(context, default), Is.Null);
+
+        store.Mutate(data => data.Rules.RemoveAll(rule => rule.Id == original.Id));
+        Assert.That(await command.ExecuteAsync(context, default), Is.Null);
+        store.Mutate(data => data.FarewellCommandRuleId = copy.Id);
+        Assert.That((await command.ExecuteAsync(context, default))?.Text, Is.EqualTo("Пока, Зритель"));
     }
 
     [Test]
