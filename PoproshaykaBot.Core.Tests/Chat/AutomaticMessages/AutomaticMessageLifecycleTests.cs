@@ -1,5 +1,8 @@
 ﻿using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using Microsoft.AspNetCore.Http;
+using PoproshaykaBot.Core.Chat.Commands;
+using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Handlers;
 using PoproshaykaBot.Core.Infrastructure.Events;
@@ -11,6 +14,7 @@ using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Twitch.Chat;
 using PoproshaykaBot.Core.YouTube.Streaming;
+using System.Text;
 
 namespace PoproshaykaBot.Core.Tests.Chat.AutomaticMessages;
 
@@ -70,6 +74,76 @@ public sealed class AutomaticMessageLifecycleTests
             app.Current.ChatMessages.Connection, ChatSendCategory.Greeting, Arg.Any<CommandResponseMark>());
         messenger.DidNotReceive().SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.ChatId == "chat-b"),
             Arg.Any<string>(), Arg.Any<ChatSendCategory>(), Arg.Any<CommandResponseMark>());
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task DeliveryDeduplicatesChatRoutesAndUsesOneSeparateOverlayPublication(bool sendToChat)
+    {
+        using var directory = new TestProfile();
+        var channel = new ChannelKey(StreamingPlatform.Twitch, "twitch");
+        var events = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var app = new SettingsManager(NullLogger<SettingsManager>.Instance, directory.PathFor("settings.json"));
+        var rules = new AutomaticMessageStore(app, new PollsStore(filePath: directory.PathFor("polls.json")),
+            filePath: directory.PathFor("automatic-messages.json"));
+        var image = new string('a', 64);
+        var rule = new AutomaticMessageRule
+        {
+            Trigger = AutomaticMessageTrigger.FirstViewerMessage,
+            Name = "Объявление",
+            Text = sendToChat ? "Ссылка" : string.Empty,
+            ImageId = image,
+            Destinations = sendToChat
+                ? [new(AutomaticMessageDestinationKind.SourceChat), new(AutomaticMessageDestinationKind.Channel, channel),
+                    new(AutomaticMessageDestinationKind.ProfileChats), new(AutomaticMessageDestinationKind.Overlay)]
+                : [new(AutomaticMessageDestinationKind.Overlay)],
+        };
+        rules.Mutate(data =>
+        {
+            data.Rules.Clear();
+            data.Rules.Add(rule);
+        });
+        var platform = Substitute.For<IChatPlatform>();
+        platform.Id.Returns(channel.Platform);
+        platform.IsEnabled.Returns(true);
+        platform.IsConnected.Returns(true);
+        var messenger = Substitute.For<IPlatformMessenger>();
+        platform.Messenger.Returns(messenger);
+        messenger.SendTrackedTo(Arg.Any<ChatOrigin>(), "Ссылка", ChatSendCategory.Greeting, Arg.Any<CommandResponseMark>())
+            .Returns(new TrackedChatSend(ChatEnqueueResult.Queued, Task.FromResult(
+                new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent))));
+        await using var overlay = new SseService(app, new ObsChatStore(events, filePath: directory.PathFor("overlay.json")),
+            NullLogger<SseService>.Instance, new SseChannelOptions(), new SseClientRegistry(), new SseDropMetrics());
+        var bindings = new PlatformChannelRegistry();
+        bindings.SetBinding(new(channel, channel.ChannelId, "default", "default", 1));
+        var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([platform]), bindings,
+            new(filePath: directory.PathFor("channels.json")), new DefaultBroadcastPlatformTargetsProvider(),
+            new(filePath: directory.PathFor("profiles.json")), events, overlay, TimeProvider.System,
+            NullLogger<AutomaticMessageDispatcher>.Instance);
+        var reportedOverlays = 0;
+        using var subscription = events.Subscribe<AutomaticMessageDelivered>(delivery =>
+        {
+            if (delivery.Channel is null && delivery.Outcome == AutomaticMessageOutcome.Accepted)
+                Interlocked.Increment(ref reportedOverlays);
+        });
+        overlay.Start();
+        var context = new DefaultHttpContext();
+        using var response = new MemoryStream();
+        context.Response.Body = response;
+        Assert.That(overlay.AddClient(context.Response), Is.True);
+
+        await dispatcher.DispatchAsync(new(rule.Trigger, DateTimeOffset.UtcNow, SourceChannel: channel), CancellationToken.None);
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        while (response.Length == 0) await Task.Delay(TimeSpan.FromMilliseconds(10), timeout.Token);
+
+        Assert.Multiple(() =>
+        {
+            Assert.That(reportedOverlays, Is.EqualTo(1));
+            Assert.That(Encoding.UTF8.GetString(response.ToArray()), Does.Contain(image));
+        });
+        messenger.Received(sendToChat ? 1 : 0).SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel == channel), "Ссылка",
+            ChatSendCategory.Greeting, Arg.Is<CommandResponseMark>(mark => mark.Target == CommandResponseTarget.Chat && mark.Image == null));
+        await overlay.StopAsync();
     }
 
     [Test]
