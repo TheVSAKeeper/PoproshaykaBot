@@ -135,7 +135,9 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                             segments.Count,
                             segmentsTotal,
                             b.TrackedDuration,
-                            b.IsHidden);
+                            b.IsHidden,
+                            [.. b.Platforms.Select(static p => new BroadcastObservationSummary(p.Platform,
+                                p.TrackedIntervals is null ? null : StreamSessionInterval.Normalize(p.TrackedIntervals, p.StartedAt, p.EndedAt)))]);
                     })
                     .ToArray();
 
@@ -923,7 +925,9 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             for (var i = 0; i < a.TrackedIntervals.Count; i++)
             {
                 if (a.TrackedIntervals[i].StartedAt != b.TrackedIntervals[i].StartedAt
-                    || a.TrackedIntervals[i].EndedAt != b.TrackedIntervals[i].EndedAt)
+                    || a.TrackedIntervals[i].EndedAt != b.TrackedIntervals[i].EndedAt
+                    || a.TrackedIntervals[i].OpenReason != b.TrackedIntervals[i].OpenReason
+                    || a.TrackedIntervals[i].CloseReason != b.TrackedIntervals[i].CloseReason)
                 {
                     return false;
                 }

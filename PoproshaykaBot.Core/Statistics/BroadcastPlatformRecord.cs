@@ -116,6 +116,8 @@ public sealed class BroadcastPlatformRecord
                 {
                     StartedAt = interval.StartedAt,
                     EndedAt = interval.EndedAt,
+                    OpenReason = interval.OpenReason,
+                    CloseReason = interval.CloseReason,
                 })
                 .ToList(),
         };
@@ -167,6 +169,8 @@ public sealed class BroadcastPlatformRecord
                 {
                     StartedAt = interval.StartedAt,
                     EndedAt = interval.EndedAt,
+                    OpenReason = interval.OpenReason,
+                    CloseReason = interval.CloseReason,
                 })
                 .ToList(),
         };

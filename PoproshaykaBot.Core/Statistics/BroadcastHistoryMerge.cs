@@ -542,6 +542,8 @@ public static class BroadcastHistoryMerge
                 {
                     StartedAt = interval.StartedAt,
                     EndedAt = interval.EndedAt,
+                    OpenReason = interval.OpenReason,
+                    CloseReason = interval.CloseReason,
                 })
                 .ToList(),
         };

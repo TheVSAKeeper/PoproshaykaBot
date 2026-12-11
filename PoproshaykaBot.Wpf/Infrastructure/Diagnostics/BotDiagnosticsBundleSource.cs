@@ -282,6 +282,22 @@ public sealed class BotDiagnosticsBundleSource(
                     $"  эфир {shortId}: площадки {platforms}, канал {item.PrimaryChannelId ?? DiagnosticsFormat.Unset}, "
                     + $"{Moment(item.StartedAt)}..{Moment(item.EndedAt)}, сегментов {item.SegmentCount} ({FormatDuration(item.SegmentsTotalDuration)}), "
                     + $"учтено {tracked}, скрыт {YesNo(item.IsHidden)}");
+
+                foreach (var observation in item.Observations)
+                {
+                    if (observation.Intervals is not { Count: > 0 } intervals)
+                    {
+                        builder.AppendLine($"    {observation.Platform}: "
+                            + (observation.Intervals is null ? "данных об интервалах нет" : "интервалов наблюдения нет"));
+                        continue;
+                    }
+
+                    foreach (var interval in intervals)
+                    {
+                        builder.AppendLine($"    {observation.Platform}: {Moment(interval.StartedAt)}..{Moment(interval.EndedAt)}, "
+                            + $"начало: {DescribeBoundary(interval.OpenReason)}, конец: {DescribeBoundary(interval.CloseReason)}");
+                    }
+                }
             }
         }
 
@@ -341,6 +357,19 @@ public sealed class BotDiagnosticsBundleSource(
             builder.AppendLine($"  процесс {child.Name}: {child.Bytes} B, {child.Count} шт.");
         }
     }
+
+    private static string DescribeBoundary(ObservationBoundary reason) => reason switch
+    {
+        ObservationBoundary.ChatSubscribed => "подписка на чат установлена",
+        ObservationBoundary.ChatAlreadySubscribed => "подписка на чат уже действовала",
+        ObservationBoundary.ChatSubscriptionEnded => "чтение чата прервано или остановлено",
+        ObservationBoundary.PlatformEnded => "площадка завершила эфир",
+        ObservationBoundary.ChannelChanged => "сменился канал или эфир",
+        ObservationBoundary.LastCheckpoint => "последнее сохранённое состояние",
+        ObservationBoundary.BroadcastEnded => "эфир завершён",
+        ObservationBoundary.SessionBoundary => "граница эфира на площадке",
+        _ => "причина не записана",
+    };
 
     private static void AppendConnections(StringBuilder builder, DiagnosticsSnapshot snapshot)
     {

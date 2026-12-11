@@ -12,6 +12,7 @@ using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Infrastructure.Logging;
 using PoproshaykaBot.Core.Infrastructure.Runtime;
 using PoproshaykaBot.Core.Obs;
+using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Polls;
 using PoproshaykaBot.Core.Server;
@@ -332,6 +333,69 @@ public class BotDiagnosticsBundleSourceTests
             Assert.That(snapshotEntry.Text, Does.Contain("История голосований: чтение NotRead"));
             Assert.That(userLoader.LoadState, Is.EqualTo(StatisticsLoadState.NotRead));
             Assert.That(pollStore.IsLoaded, Is.False);
+        }
+    }
+
+    [Test]
+    public async Task Пакет_показывает_границы_наблюдения_и_причины_из_сохранённой_истории()
+    {
+        var profile = Directory.CreateTempSubdirectory("diagnostics-observation-history");
+        try
+        {
+            var historyPath = Path.Combine(profile.FullName, "broadcasts.json");
+            var sessionsPath = Path.Combine(profile.FullName, "sessions.json");
+            var store = new BroadcastHistoryStore(broadcastsFilePath: historyPath, streamSessionsFilePath: sessionsPath);
+            var start = new DateTimeOffset(2026, 12, 11, 12, 0, 0, TimeSpan.Zero);
+            var end = start.AddHours(1);
+            Assert.That(store.TryAppend(new BroadcastRecord
+            {
+                StartedAt = start,
+                EndedAt = end,
+                Platforms =
+                [
+                    new()
+                    {
+                        Platform = StreamingPlatform.Twitch,
+                        Channel = "fixture",
+                        StartedAt = start,
+                        EndedAt = end,
+                        TrackedIntervals =
+                        [
+                            new()
+                            {
+                                StartedAt = start.AddMinutes(5),
+                                EndedAt = start.AddMinutes(15),
+                                OpenReason = ObservationBoundary.ChatSubscribed,
+                                CloseReason = ObservationBoundary.LastCheckpoint,
+                            },
+                            new() { StartedAt = start.AddMinutes(40), EndedAt = end },
+                        ],
+                    },
+                ],
+            }), Is.True);
+
+            var reopened = new BroadcastHistoryStore(broadcastsFilePath: historyPath, streamSessionsFilePath: sessionsPath);
+            await using var provider = BuildProvider(withYouTubeSources: false);
+            var source = new BotDiagnosticsBundleSource(
+                provider.GetServices<ISettingsSnapshotContributor>(),
+                provider.GetRequiredService<DiagnosticsSnapshotSource>(),
+                NullLogger<BotDiagnosticsBundleSource>.Instance,
+                broadcastHistoryStore: reopened);
+            var snapshot = source.Collect().Single(entry => entry.Name == "bot-snapshot.txt").Text;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(snapshot, Does.Contain("учтено 00:30:00"));
+                Assert.That(snapshot, Does.Contain("начало: подписка на чат установлена, конец: последнее сохранённое состояние"));
+                Assert.That(snapshot, Does.Contain("начало: причина не записана, конец: причина не записана"));
+                Assert.That(reopened.CaptureDiagnosticsSummary().Recent.Single().Observations.Single().Intervals!
+                    .Select(interval => (interval.StartedAt, interval.EndedAt)),
+                    Is.EqualTo(new[] { (start.AddMinutes(5), start.AddMinutes(15)), (start.AddMinutes(40), end) }));
+            }
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
         }
     }
 
