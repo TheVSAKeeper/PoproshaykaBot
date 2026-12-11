@@ -134,11 +134,7 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
         string[] paths;
         try
         {
-            paths = Directory.GetFiles(HistoryDirectory, "run-*.json");
-        }
-        catch (DirectoryNotFoundException)
-        {
-            return records;
+            paths = GetHistoryFiles(HistoryDirectory).Take(RetainedLaunches).ToArray();
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {
@@ -147,7 +143,7 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
             return records;
         }
 
-        foreach (var path in paths.OrderDescending(StringComparer.Ordinal).Take(RetainedLaunches))
+        foreach (var path in paths)
         {
             try
             {
