@@ -49,7 +49,7 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
 
     protected override async Task ShowNotesAsync(UpdateCandidate candidate, CancellationToken cancellationToken)
     {
-        var isReady = Stage == UpdateStage.ReadyToApply && Coordinator.Pending is not null;
+        var isReady = Coordinator.PreparedUpdate is not null;
         var dialog = UpdateDetailsDialogViewModel.ForCandidate(
             candidate,
             _environment.CurrentVersion,
@@ -126,7 +126,7 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
 
         var confirmed = _dialogService.Confirm(
             "Установка обновления",
-            $"Установить загруженную версию {pending.Version} сейчас?\n\nПриложение перезапустится автоматически.");
+            $"Установить загруженную версию {UpdateVersioning.FormatForDisplay(pending.Version)} сейчас?\n\nПриложение перезапустится автоматически.");
         return Task.FromResult(confirmed);
     }
 
@@ -143,14 +143,14 @@ public sealed class UpdateBannerViewModel : UpdateBannerViewModelBase
     protected override string DescribeAvailable(UpdateCandidate candidate)
     {
         return _environment is { } environment
-            ? $"Доступна новая версия {candidate.Version} (установлена {environment.CurrentVersion})."
-            : $"Доступна новая версия {candidate.Version}.";
+            ? $"Доступна новая версия {UpdateVersioning.FormatForDisplay(candidate.Version)} (установлена {UpdateVersioning.FormatForDisplay(environment.CurrentVersion)})."
+            : base.DescribeAvailable(candidate);
     }
 
     protected override string DescribeReady(PendingUpdate pending)
     {
         return _environment is { } environment
-            ? $"Версия {pending.Version} загружена и установится при выходе из приложения (установлена {environment.CurrentVersion})."
-            : $"Версия {pending.Version} загружена и установится при выходе из приложения.";
+            ? $"Версия {UpdateVersioning.FormatForDisplay(pending.Version)} загружена и установится при выходе из приложения (установлена {UpdateVersioning.FormatForDisplay(environment.CurrentVersion)})."
+            : base.DescribeReady(pending);
     }
 }

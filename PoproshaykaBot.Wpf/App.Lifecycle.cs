@@ -15,28 +15,6 @@ namespace PoproshaykaBot.Wpf;
 
 public partial class App
 {
-    private static void FinalizeUpdate()
-    {
-        using var loggerFactory = new SerilogLoggerFactory(Log.Logger);
-        var logger = loggerFactory.CreateLogger(nameof(KeepShell.Updates.UpdateFinalizer));
-
-        try
-        {
-            var executablePath = Environment.ProcessPath;
-
-            if (string.IsNullOrEmpty(executablePath))
-            {
-                return;
-            }
-
-            KeepShell.Updates.UpdateFinalizer.Run(UpdateEnvironment.GetStagingDirectory(executablePath), executablePath, logger);
-        }
-        catch (Exception exception)
-        {
-            HostLog.Error(exception, "Ошибка очистки после обновления");
-        }
-    }
-
     private static bool ApplyPendingUpdate()
     {
         var executablePath = Environment.ProcessPath;

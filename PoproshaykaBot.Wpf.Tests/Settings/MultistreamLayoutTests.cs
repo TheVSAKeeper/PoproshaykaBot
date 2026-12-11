@@ -59,7 +59,6 @@ public sealed class MultistreamLayoutTests
     {
         TestResources.Ensure(Dictionaries);
         RuntimeHelpers.RunModuleConstructor(typeof(MultistreamPageView).Module.ModuleHandle);
-        ViewLocator.InstallIntoApplication();
     }
 
     [SetUp]
@@ -906,6 +905,7 @@ public sealed class MultistreamLayoutTests
     private static ContentControl HostWithMainWindowFont(FrameworkElement content)
     {
         var host = new ContentControl { Content = content };
+        ViewLocator.InstallInto(host.Resources);
         if (Application.Current?.TryFindResource("Font.Sans") is FontFamily fontFamily)
         {
             host.FontFamily = fontFamily;

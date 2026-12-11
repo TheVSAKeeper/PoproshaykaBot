@@ -1,7 +1,9 @@
 ﻿using KeepShell.Diagnostics;
+using KeepShell.Localization;
 using KeepShell.Mcp;
 using KeepShell.Bootstrap;
 using KeepShell.Updates;
+using KeepShell.Updates.Wpf;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
@@ -57,6 +59,8 @@ namespace PoproshaykaBot.Wpf;
 
 public partial class App : Application
 {
+    public App() => UiLanguage.Initialize(UiCulture.Russian);
+
     private const string OutputTemplate = "[{Timestamp:HH:mm:ss.fff} {Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}";
     private const string SessionStartLine = AppInfo.SessionStartMarker + "...";
 
@@ -254,11 +258,6 @@ public partial class App : Application
 
                 using (await BeginStartupPhaseAsync(splash, "Подготовка настроек…"))
                 {
-                    if (_isFinalizeUpdate)
-                    {
-                        FinalizeUpdate();
-                    }
-
                     ViewLocator.InstallIntoApplication();
 
                     if (!IsGallery)
@@ -350,6 +349,11 @@ public partial class App : Application
                     if (IsHeadless)
                     {
                         OffScreenWindow.Prepare(window, window.Width, window.Height);
+                    }
+                    else
+                    {
+                        UpdateWindowFinalizer.OnFirstRender(window, _services.GetRequiredService<IUpdateEnvironment>(),
+                            _services.GetRequiredService<ILogger<App>>());
                     }
 
                     window.Show();

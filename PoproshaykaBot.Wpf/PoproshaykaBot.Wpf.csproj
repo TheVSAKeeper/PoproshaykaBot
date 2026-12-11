@@ -15,6 +15,7 @@
 
   <ItemGroup>
     <AssemblyMetadata Include="GitHubRepository" Value="$(GitHubRepository)" />
+    <AssemblyMetadata Include="KeepShellThreePartReleaseVersions" Value="true" />
     <InternalsVisibleTo Include="PoproshaykaBot.Wpf.Tests" />
   </ItemGroup>
 
@@ -40,6 +41,7 @@
     <PackageReference Include="CommunityToolkit.Mvvm" />
     <PackageReference Include="KeepShell" />
     <PackageReference Include="KeepShell.Automation" />
+    <PackageReference Include="KeepShell.Localization" />
     <PackageReference Include="KeepShell.Mcp" />
     <PackageReference Include="KeepShell.Updates.Wpf" />
     <PackageReference Include="MahApps.Metro.IconPacks.Lucide" />

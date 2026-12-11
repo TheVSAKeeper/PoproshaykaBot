@@ -69,7 +69,7 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
         _mainWindow = mainWindow;
 
         _autoInstall = ApplyMode == UpdateApplyMode.Automatic;
-        CurrentVersionText = $"Текущая версия: {Environment.CurrentVersion} (.NET {System.Environment.Version.Major})";
+        CurrentVersionText = $"Текущая версия: {UpdateVersioning.FormatForDisplay(Environment.CurrentVersion)} (.NET {System.Environment.Version.Major})";
         RefreshRepositoryHint();
         RefreshStatus();
     }
@@ -268,16 +268,14 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
     private async Task InstallUpdateAsync()
     {
         var candidate = Candidate;
-        var pending = Pending;
+        var pending = Coordinator.PreparedUpdate;
 
         if (candidate is null && pending is null)
         {
             return;
         }
 
-        var versionText = pending?.Version ?? candidate!.Version.ToString();
-        var isPrepared = pending is not null
-            && (candidate is null || string.Equals(pending.Version, candidate.Version.ToString(), StringComparison.Ordinal));
+        var isPrepared = pending is not null;
 
         if (candidate is not null)
         {
@@ -303,7 +301,7 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
                 return;
             }
         }
-        else if (!_dialogService.Confirm("Установка обновления", $"Установить загруженную версию {versionText} сейчас?\n\nПриложение перезапустится автоматически."))
+        else if (!_dialogService.Confirm("Установка обновления", $"Установить загруженную версию {UpdateVersioning.FormatForDisplay(pending!.Version)} сейчас?\n\nПриложение перезапустится автоматически."))
         {
             return;
         }
@@ -406,7 +404,7 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
         }
     }
 
-    private bool CanInstall() => !IsBusy && Coordinator.IsUpdatable && (Candidate is not null || Pending is not null);
+    private bool CanInstall() => !IsBusy && Coordinator.IsUpdatable && (Candidate is not null || Coordinator.PreparedUpdate is not null);
 
     private bool IsDisposed()
     {
@@ -478,15 +476,14 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
             return;
         }
 
-        if (Pending is { } pending
-            && (Candidate is null || string.Equals(pending.Version, Candidate.Version.ToString(), StringComparison.Ordinal)))
+        if (Coordinator.PreparedUpdate is { } pending)
         {
-            (StatusText, StatusSeverity) = ($"Обновление {pending.Version} загружено и установится при выходе из приложения.", StatusSeverity.Success);
+            (StatusText, StatusSeverity) = ($"Обновление {UpdateVersioning.FormatForDisplay(pending.Version)} загружено и установится при выходе из приложения.", StatusSeverity.Success);
             InstallUpdateCommand.NotifyCanExecuteChanged();
         }
         else if (Candidate is { } candidate)
         {
-            (StatusText, StatusSeverity) = ($"Доступно обновление: {candidate.Version}", StatusSeverity.Success);
+            (StatusText, StatusSeverity) = ($"Доступно обновление: {UpdateVersioning.FormatForDisplay(candidate.Version)}", StatusSeverity.Success);
             InstallUpdateCommand.NotifyCanExecuteChanged();
         }
         else
