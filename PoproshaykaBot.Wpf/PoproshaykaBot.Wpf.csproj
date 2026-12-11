@@ -60,4 +60,9 @@
     <KeepShellBuildStamp Condition="'$(WriteBuildStamp)' == 'true'">true</KeepShellBuildStamp>
   </PropertyGroup>
 
+  <Import Project="$(PoproshaykaUpdateCycleProps)" Condition="'$(PoproshaykaUpdateCycleProps)' != ''" />
+  <PropertyGroup Condition="'$(PoproshaykaUpdateCycleProps)' != ''">
+    <DefineConstants>$(DefineConstants);POPROSHAYKA_UPDATE_CYCLE</DefineConstants>
+  </PropertyGroup>
+
 </Project>

@@ -38,6 +38,7 @@ public partial class App
 
             var relauncher = new ProcessRelauncher(loggerFactory.CreateLogger<ProcessRelauncher>());
             _updateAttempts?.BeforeSwap(pending);
+            _updateCycle?.BeforeSwap();
             var applied = UpdateApplier.TryApplyPending(
                 staging,
                 executablePath,

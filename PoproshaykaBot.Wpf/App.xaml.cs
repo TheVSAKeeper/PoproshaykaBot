@@ -128,6 +128,7 @@ public partial class App : Application
         IsHeadless = e.Args.Any(arg => string.Equals(arg, "--ui-smoke", StringComparison.OrdinalIgnoreCase));
         DebugChannel = DebugChannelOverride.Parse(e.Args);
         _isFinalizeUpdate = e.Args.Any(arg => string.Equals(arg, UpdateApplier.FinalizeArgument, StringComparison.OrdinalIgnoreCase));
+        _updateCycle?.Prepare(_isFinalizeUpdate);
 
         string? mcpArgumentError = null;
         try
@@ -319,21 +320,24 @@ public partial class App : Application
                     using var launchSpan = await BeginStartupPhaseAsync(splash, "Запуск сервисов…");
                     var settingsManager = _services.GetRequiredService<SettingsManager>();
                     await StartAppLifetimeAsync(_appLifetime);
-                    _kestrelServer = _services.GetRequiredService<KestrelHttpServer>();
-                    if (!_kestrelServer.IsRunning)
+                    if (_updateCycle is null)
                     {
-                        await StartHttpServerIfNeededAsync(settingsManager, _kestrelServer);
-                    }
-
-                    await StartStreamMonitoringAsync(_services.GetServices<StreamMonitoringHost>(), _startedStreamMonitoringHosts);
-                    _memoryWatchdog = new(new SerilogLoggerFactory(Log.Logger).CreateLogger(nameof(MemoryWatchdog)),
-                        () =>
+                        _kestrelServer = _services.GetRequiredService<KestrelHttpServer>();
+                        if (!_kestrelServer.IsRunning)
                         {
-                            _runStateStore?.MarkFailure(RunStateStatus.MemoryWatchdog);
-                            LogEventBusSubscriptionSummary();
-                            Log.CloseAndFlush();
-                        },
-                        _services.GetRequiredService<MemoryUsageSink>());
+                            await StartHttpServerIfNeededAsync(settingsManager, _kestrelServer);
+                        }
+
+                        await StartStreamMonitoringAsync(_services.GetServices<StreamMonitoringHost>(), _startedStreamMonitoringHosts);
+                        _memoryWatchdog = new(new SerilogLoggerFactory(Log.Logger).CreateLogger(nameof(MemoryWatchdog)),
+                            () =>
+                            {
+                                _runStateStore?.MarkFailure(RunStateStatus.MemoryWatchdog);
+                                LogEventBusSubscriptionSummary();
+                                Log.CloseAndFlush();
+                            },
+                            _services.GetRequiredService<MemoryUsageSink>());
+                    }
                 }
 
                 using (await BeginStartupPhaseAsync(splash, "Открытие главного окна…"))
@@ -377,7 +381,7 @@ public partial class App : Application
                 splash?.Dispose();
                 splash = null;
 
-                if ((!IsHeadless || _mcpStartupOptions.ForceEnable) && !IsGallery)
+                if (_updateCycle is null && (!IsHeadless || _mcpStartupOptions.ForceEnable) && !IsGallery)
                 {
                     var mcpPreferences = _services.GetRequiredService<McpPreferences>();
 
@@ -397,7 +401,7 @@ public partial class App : Application
 
                 _services.GetRequiredService<PerformanceMonitor>().ReportStartup(ComputeStartupElapsed(startupTimestamp, interactiveWait));
 
-                if (!IsHeadless && !IsGallery)
+                if (_updateCycle is null && !IsHeadless && !IsGallery)
                 {
                     _startupWorkCts = new CancellationTokenSource();
                     var handle = new System.Windows.Interop.WindowInteropHelper(MainWindow).Handle;
@@ -415,6 +419,8 @@ public partial class App : Application
                         },
                         static exception => HostLog.Warning(exception, "Не удалось проверить обновления пакетов тем"));
                 }
+
+                _updateCycle?.Run(this, _services, _isFinalizeUpdate);
 
                 if (_previousRunState.WasUnclean && !IsHeadless)
                 {
@@ -832,6 +838,7 @@ public partial class App : Application
             _loggingOptions!,
             _bindingErrors,
             IsGallery ? null : _mcpStartupOptions.DiscoveryFilePath);
+        _updateCycle?.ConfigureServices(services);
         services.AddKeepShellLogging(_logging!);
         services.AddSingleton(_unhandledExceptionJournal);
         services.AddSingleton(_previousRunState);
