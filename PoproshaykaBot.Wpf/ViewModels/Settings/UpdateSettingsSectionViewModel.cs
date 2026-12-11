@@ -4,6 +4,7 @@ using KeepShell.Services.Platform;
 using KeepShell.Updates;
 using KeepShell.Updates.Wpf;
 using PoproshaykaBot.Wpf.Infrastructure;
+using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 using System.ComponentModel;
 using System.Globalization;
 
@@ -14,6 +15,7 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
     private readonly IDialogService _dialogService;
     private readonly IShellLauncher _launcher;
     private readonly IMainWindowController _mainWindow;
+    private readonly UpdateAttemptJournal? _attempts;
     private readonly Lock _installLock = new();
     private readonly CancellationTokenSource _closeCts = new();
 
@@ -61,12 +63,14 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
         IDialogService dialogService,
         IUiDispatcher uiDispatcher,
         IShellLauncher launcher,
-        IMainWindowController mainWindow)
+        IMainWindowController mainWindow,
+        UpdateAttemptJournal? attempts = null)
         : base(updateSettings, coordinator, options, environment, uiDispatcher)
     {
         _dialogService = dialogService;
         _launcher = launcher;
         _mainWindow = mainWindow;
+        _attempts = attempts;
 
         _autoInstall = ApplyMode == UpdateApplyMode.Automatic;
         CurrentVersionText = $"Текущая версия: {UpdateVersioning.FormatForDisplay(Environment.CurrentVersion)} (.NET {System.Environment.Version.Major})";
@@ -285,7 +289,10 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
                 UpdateDeliveryMode.SingleFileSwap,
                 isPrepared);
 
-            if (!await _dialogService.ShowAsync(dialog).ConfigureAwait(true))
+            _attempts?.OpenDialog(candidate, pending);
+            var accepted = await _dialogService.ShowAsync(dialog).ConfigureAwait(true);
+            _attempts?.CloseDialog(candidate, pending, accepted ? dialog.ChosenAction : UpdateDetailsAction.None);
+            if (!accepted)
             {
                 return;
             }
@@ -301,9 +308,15 @@ public sealed partial class UpdateSettingsSectionViewModel : UpdateSettingsSecti
                 return;
             }
         }
-        else if (!_dialogService.Confirm("Установка обновления", $"Установить загруженную версию {UpdateVersioning.FormatForDisplay(pending!.Version)} сейчас?\n\nПриложение перезапустится автоматически."))
+        else
         {
-            return;
+            _attempts?.OpenDialog(null, pending);
+            var accepted = _dialogService.Confirm("Установка обновления", $"Установить загруженную версию {UpdateVersioning.FormatForDisplay(pending!.Version)} сейчас?\n\nПриложение перезапустится автоматически.");
+            _attempts?.CloseDialog(null, pending, accepted ? UpdateDetailsAction.Install : UpdateDetailsAction.None);
+            if (!accepted)
+            {
+                return;
+            }
         }
 
         if (isPrepared)

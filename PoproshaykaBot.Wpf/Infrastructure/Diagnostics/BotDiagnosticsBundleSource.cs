@@ -33,7 +33,8 @@ public sealed class BotDiagnosticsBundleSource(
     PollHistoryStore? pollHistoryStore = null,
     Func<string?>? webView2VersionProvider = null,
     Func<IReadOnlyList<DisplayMonitorInfo>>? displayMonitorProvider = null,
-    RunStateStore? runStateStore = null) : IDiagnosticsBundleSource
+    RunStateStore? runStateStore = null,
+    UpdateAttemptJournal? updateAttempts = null) : IDiagnosticsBundleSource
 {
     private const int MaxBindingErrorLines = 30;
     private const int MaxBindingMessageLength = 240;
@@ -57,6 +58,11 @@ public sealed class BotDiagnosticsBundleSource(
         if (runStateStore is not null && Build("launch-history.txt", BuildLaunchHistory) is { } launchHistory)
         {
             yield return launchHistory;
+        }
+
+        if (updateAttempts?.ReadDiagnostic() is { } attempt)
+        {
+            yield return new DiagnosticsEntry("update-attempt.json", attempt);
         }
     }
 

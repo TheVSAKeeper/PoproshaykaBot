@@ -26,12 +26,72 @@ using PoproshaykaBot.Core.Users.Avatars;
 using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 using System.IO;
+using System.Text.Json;
+using KeepShell.Updates.Wpf;
 
 namespace PoproshaykaBot.Wpf.Tests.Diagnostics;
 
 [TestFixture]
 public class BotDiagnosticsBundleSourceTests
 {
+    [TestCase("Failed", "ExecutableReplaced")]
+    [TestCase("Completed", "NewVersionRendered")]
+    public async Task Пакет_содержит_этап_и_итог_попытки_после_перезапуска(string result, string stage)
+    {
+        var profile = Directory.CreateTempSubdirectory("diagnostics-update-attempt");
+        try
+        {
+            var file = Path.Combine(profile.FullName, "attempt.json");
+            var logger = NullLogger<UpdateAttemptJournal>.Instance;
+            var original = new UpdateAttemptJournal(logger, file);
+            const string asset = "PoproshaykaBot-v3.2.6-x64.zip";
+            var version = new Version(3, 2, 6);
+            var candidate = new UpdateCandidate(version, "v3.2.6",
+                new UpdateVariant(UpdateKind.SingleFile, "x64", false, 10, asset, null, 1),
+                "http://127.0.0.1/asset", "http://127.0.0.1/release", "Обновление");
+            var pending = new PendingUpdate("3.2.6.0", Path.Combine(profile.FullName, "staged.exe"),
+                Path.Combine(profile.FullName, "bot.exe"), "hash");
+            original.OpenDialog(candidate, null);
+            original.CloseDialog(candidate, null, UpdateDetailsAction.Install);
+            original.BeforeSwap(pending);
+            original.Swapped(pending);
+
+            var restarted = new UpdateAttemptJournal(logger, file);
+            if (result == "Completed")
+            {
+                restarted.Launched(version);
+            }
+            else
+            {
+                restarted.Failed(pending);
+            }
+
+            await using var provider = BuildProvider(withYouTubeSources: false);
+            var source = new BotDiagnosticsBundleSource(
+                provider.GetServices<ISettingsSnapshotContributor>(),
+                provider.GetRequiredService<DiagnosticsSnapshotSource>(),
+                NullLogger<BotDiagnosticsBundleSource>.Instance,
+                updateAttempts: restarted);
+            var text = source.Collect().Single(entry => entry.Name == "update-attempt.json").Text;
+            using var json = JsonDocument.Parse(text);
+            var attempt = json.RootElement;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(attempt.GetProperty("sourceVersion").GetString(), Is.EqualTo(PoproshaykaBot.Wpf.Bootstrap.AppInfo.Version));
+                Assert.That(attempt.GetProperty("targetVersion").GetString(), Is.EqualTo("3.2.6"));
+                Assert.That(attempt.GetProperty("asset").GetString(), Is.EqualTo(asset));
+                Assert.That(attempt.GetProperty("action").GetString(), Is.EqualTo("Install"));
+                Assert.That(attempt.GetProperty("stage").GetString(), Is.EqualTo(stage));
+                Assert.That(attempt.GetProperty("result").GetString(), Is.EqualTo(result));
+                Assert.That(text, Does.Not.Contain(profile.FullName));
+            }
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
+
     [Test]
     public async Task Пакет_содержит_историю_запусков_без_пути_к_профилю()
     {

@@ -78,6 +78,7 @@ public partial class App : Application
     private readonly List<StreamMonitoringHost> _startedStreamMonitoringHosts = [];
     private MemoryWatchdog? _memoryWatchdog;
     private BindingErrorSink? _bindingErrors;
+    private UpdateAttemptJournal? _updateAttempts;
     private Mutex? _singleInstanceMutex;
     private PreviousRunState _previousRunState = PreviousRunState.Clean;
 
@@ -352,8 +353,13 @@ public partial class App : Application
                     }
                     else
                     {
-                        UpdateWindowFinalizer.OnFirstRender(window, _services.GetRequiredService<IUpdateEnvironment>(),
+                        var updateEnvironment = _services.GetRequiredService<IUpdateEnvironment>();
+                        UpdateWindowFinalizer.OnFirstRender(window, updateEnvironment,
                             _services.GetRequiredService<ILogger<App>>());
+                        if (_isFinalizeUpdate)
+                        {
+                            window.ContentRendered += (_, _) => _updateAttempts?.Launched(updateEnvironment.CurrentVersion);
+                        }
                     }
 
                     window.Show();
@@ -625,6 +631,7 @@ public partial class App : Application
             provider.GetRequiredService<ILogger<DiagnosticsSnapshotPublisher>>()));
 
         services.AddSingleton<IDiagnosticsBundleSource, BotDiagnosticsBundleSource>();
+        services.AddSingleton<UpdateAttemptJournal>();
         services.AddSingleton<ISecretValueProvider>(static provider =>
             new DelegateSecretValueProvider("настройки MCP", () =>
             {
@@ -829,6 +836,11 @@ public partial class App : Application
             ValidateOnBuild = true,
             ValidateScopes = true,
         });
+
+        var updates = provider.GetRequiredService<IUpdateCoordinator>();
+        var attempts = provider.GetRequiredService<UpdateAttemptJournal>();
+        _updateAttempts = attempts;
+        updates.Changed += (_, _) => attempts.Observe(updates);
 
         provider.GetRequiredService<IBroadcastDraftCoordinator>().RecoverCompletedDraftOnStartup();
         provider.ActivateEventSubscribers(typeof(InfrastructureServiceCollectionExtensions).Assembly);
