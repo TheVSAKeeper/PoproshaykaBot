@@ -47,9 +47,10 @@ public sealed record AutomaticMessageConditions
     public StreamingPlatform[] SourcePlatforms { get; init; } = [];
     public ChannelKey[] SourceChannels { get; init; } = [];
     public bool RequirePrimaryTwitchOutput { get; init; }
+    public bool RequireActiveSourceChannel { get; init; }
 
     internal bool IsEmpty => Profiles.Length == 0 && SourcePlatforms.Length == 0
-        && SourceChannels.Length == 0 && !RequirePrimaryTwitchOutput;
+        && SourceChannels.Length == 0 && !RequirePrimaryTwitchOutput && !RequireActiveSourceChannel;
 }
 
 public sealed record AutomaticMessageRule
@@ -79,4 +80,6 @@ public sealed record AutomaticMessageFact(
     bool? PrimaryTwitchOutputActive = null,
     Guid? TimerRuleId = null,
     string? SourceStreamId = null,
-    IReadOnlyDictionary<string, string>? TemplateValues = null);
+    IReadOnlyDictionary<string, string>? TemplateValues = null,
+    string? SubjectId = null,
+    bool? SourceChannelActive = null);

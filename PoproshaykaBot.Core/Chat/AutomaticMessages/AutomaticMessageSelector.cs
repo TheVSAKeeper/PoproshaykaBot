@@ -39,6 +39,7 @@ public static class AutomaticMessageSelector
     private static bool MatchesConditions(AutomaticMessageConditions conditions, AutomaticMessageFact fact)
     {
         return (!conditions.RequirePrimaryTwitchOutput || fact.PrimaryTwitchOutputActive == true)
+            && (!conditions.RequireActiveSourceChannel || fact.SourceChannelActive == true)
             && (conditions.Profiles.Length == 0
                 || fact.ProfileId is { } profile && conditions.Profiles.Contains(profile))
             && (conditions.SourcePlatforms.Length == 0

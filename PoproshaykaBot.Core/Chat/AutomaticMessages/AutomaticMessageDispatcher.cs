@@ -26,6 +26,7 @@ public sealed class AutomaticMessageDispatcher(
     ILogger<AutomaticMessageDispatcher> logger)
 {
     private readonly ConcurrentDictionary<Guid, PendingSend> _waiting = new();
+    private readonly ConcurrentDictionary<(Guid Rule, string Subject), DateTimeOffset> _lastProgress = new();
 
     public Guid? GetActiveProfile()
     {
@@ -36,6 +37,15 @@ public sealed class AutomaticMessageDispatcher(
     public async Task DispatchAsync(AutomaticMessageFact fact, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        if (fact.SubjectId is { } subject && fact.Trigger is AutomaticMessageTrigger.PollEnded
+            or AutomaticMessageTrigger.PollTerminated or AutomaticMessageTrigger.PollArchived)
+        {
+            foreach (var key in _lastProgress.Keys.Where(key => string.Equals(key.Subject, subject, StringComparison.Ordinal)))
+            {
+                _lastProgress.TryRemove(key, out _);
+            }
+        }
+
         var rules = AutomaticMessageSelector.Select(store.Load().Rules, fact);
         var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact)).ToArray();
         await Task.WhenAll(deliveries).ConfigureAwait(false);
@@ -44,21 +54,12 @@ public sealed class AutomaticMessageDispatcher(
     private IEnumerable<Task> DispatchRule(AutomaticMessageRule rule, AutomaticMessageFact fact)
     {
         var evt = AutomaticMessageCatalog.Find(rule.Trigger);
-        if (evt is null)
+        if (evt is null || !CanDispatchProgress(rule, fact))
         {
             yield break;
         }
 
-        var template = MessageTemplate.For(rule.Text);
-        if (fact.TemplateValues is { } values)
-        {
-            foreach (var (key, value) in values)
-            {
-                template = template.With(key, value);
-            }
-        }
-
-        var text = template.Render();
+        var text = MessageTemplate.For(rule.Text).WithValues(fact.TemplateValues).Render();
         var channels = rule.Destinations.SelectMany(destination => ResolveChannels(destination, fact)).Distinct().ToArray();
         var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Chat);
         foreach (var channel in channels)
@@ -74,6 +75,24 @@ public sealed class AutomaticMessageDispatcher(
         {
             yield return PublishOverlayAsync(rule, fact, text);
         }
+    }
+
+    private bool CanDispatchProgress(AutomaticMessageRule rule, AutomaticMessageFact fact)
+    {
+        if (rule.Trigger != AutomaticMessageTrigger.PollProgress || fact.SubjectId is not { } subject
+            || rule.IntervalSeconds is not { } interval)
+        {
+            return true;
+        }
+
+        var key = (rule.Id, subject);
+        if (!_lastProgress.TryGetValue(key, out var previous))
+        {
+            return _lastProgress.TryAdd(key, fact.ObservedAt);
+        }
+
+        return (fact.ObservedAt - previous).TotalSeconds >= interval
+            && _lastProgress.TryUpdate(key, fact.ObservedAt, previous);
     }
 
     private IEnumerable<ChannelKey> ResolveChannels(AutomaticMessageDestination destination, AutomaticMessageFact fact)

@@ -22,8 +22,10 @@ internal static class LegacyAutomaticMessageRules
             with { Unavailable = AutomaticMessageUnavailable.WaitForChat });
         rules.Add(Stream(AutomaticMessageTrigger.StreamEnded, BotMessageKeys.StreamStop, broadcast.StreamStopMessage));
         rules.Add(Stream(AutomaticMessageTrigger.StreamStatisticsReady, BotMessageKeys.StreamStats, broadcast.StreamEndStatsMessage));
-        rules.Add(Chat(AutomaticMessageTrigger.PointsRemoved, BotMessageKeys.Punishment, chat.PunishmentEnabled, chat.PunishmentMessage));
-        rules.Add(Chat(AutomaticMessageTrigger.PointsAdded, BotMessageKeys.Reward, chat.RewardEnabled, chat.RewardMessage));
+        rules.Add(Chat(AutomaticMessageTrigger.PointsRemoved, BotMessageKeys.Punishment, chat.PunishmentEnabled, chat.PunishmentMessage)
+            with { Conditions = new() { RequireActiveSourceChannel = true } });
+        rules.Add(Chat(AutomaticMessageTrigger.PointsAdded, BotMessageKeys.Reward, chat.RewardEnabled, chat.RewardMessage)
+            with { Conditions = new() { RequireActiveSourceChannel = true } });
         rules.Add(Poll(AutomaticMessageTrigger.PollStarted, BotMessageKeys.PollStart, polls.StartEnabled, polls.StartTemplate));
         rules.Add(Poll(AutomaticMessageTrigger.PollProgress, BotMessageKeys.PollProgress, polls.ProgressEnabled, polls.ProgressTemplate)
             with { IntervalSeconds = Math.Clamp(polls.ProgressAnnounceIntervalSeconds, 15, 3600) });
