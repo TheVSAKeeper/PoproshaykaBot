@@ -3,6 +3,7 @@ using NSubstitute;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Broadcast.Profiles;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Chat.Handlers;
 using PoproshaykaBot.Core.Debugging;
@@ -12,6 +13,7 @@ using PoproshaykaBot.Core.Infrastructure.Events.Chat;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Server;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
@@ -53,6 +55,7 @@ public class YouTubeStage7PipelineIntegrationTests
     private ChatPlatformRegistry _registry = null!;
     private BroadcastMessenger _broadcastMessenger = null!;
     private YouTubeMessenger _youtubeMessenger = null!;
+    private ChannelCatalogStore _channelCatalog = null!;
     private AudienceTracker _audienceTracker = null!;
     private ChatCommandProcessor _commandProcessor = null!;
     private ChatPipelineHandler _pipeline = null!;
@@ -76,8 +79,14 @@ public class YouTubeStage7PipelineIntegrationTests
         _youtubeAccountsStore = new YouTubeAccountsStore(NullLogger<YouTubeAccountsStore>.Instance, Path.Combine(_directory, "youtube-accounts.json"));
         _youtubeAccountsStore.SaveAll(
             "secret",
-            new YouTubeAccountSettings { ChannelId = BotId, ChannelTitle = "BotYT" },
+            new YouTubeAccountSettings { ChannelId = BotId, ChannelTitle = "BotYT", AccessToken = "fixture", StoredScopes = [YouTubeScopes.ForceSsl] },
             new YouTubeAccountSettings { ChannelId = ChannelId, ChannelTitle = "StreamerYT" });
+        _channelCatalog = new(filePath: Path.Combine(_directory, "channels.json"));
+        _channelCatalog.Mutate(data => data.Channels.Add(new()
+        {
+            Platform = StreamingPlatform.YouTube, ChannelId = ChannelId, IsConfigured = true,
+            BotAccountId = BotId, BotVerifiedSubjectId = BotId,
+        }));
 
         _quotaStore = new YouTubeQuotaStore(NullLogger<YouTubeQuotaStore>.Instance, Path.Combine(_directory, "quota.json"));
         _quotaGovernor = new YouTubeQuotaGovernor(_quotaStore, _youtubeSettingsStore, _clock, NullLogger<YouTubeQuotaGovernor>.Instance);
@@ -157,7 +166,8 @@ public class YouTubeStage7PipelineIntegrationTests
             _sentTracker,
             _responseTracker,
             _clock,
-            NullLogger<YouTubeMessenger>.Instance);
+            NullLogger<YouTubeMessenger>.Instance,
+            accountsStore: _youtubeAccountsStore, channelCatalog: _channelCatalog);
         await _youtubeMessenger.StartAsync(new Progress<string>(), CancellationToken.None);
 
         _twitch = new FakeChatPlatform(
@@ -307,7 +317,13 @@ public class YouTubeStage7PipelineIntegrationTests
             _eventBus,
             _clock,
             NullLogger<BroadcastScheduler>.Instance);
-        using var greetingHandler = new ConnectionGreetingHandler(_broadcastMessenger, _settingsManager, _eventBus);
+        var rules = new AutomaticMessageStore(_settingsManager, new PollsStore(filePath: Path.Combine(_directory, "polls.json")),
+            filePath: Path.Combine(_directory, "automatic-messages.json"));
+        await using var overlay = new SseService(_settingsManager, _obsChatStore, NullLogger<SseService>.Instance, new(), new(), new());
+        var dispatcher = new AutomaticMessageDispatcher(rules, _registry, new PlatformChannelRegistry(), _channelCatalog, targetsProvider,
+            new BroadcastProfilesStore(filePath: Path.Combine(_directory, "profiles.json")),
+            _streamMonitor, _eventBus, overlay, _clock, NullLogger<AutomaticMessageDispatcher>.Instance);
+        using var greetingHandler = new AutomaticMessageLifecycle(dispatcher, _eventBus);
         using var farewellHandler = new FarewellMessageHandler(_registry, _audienceTracker, _broadcastMessenger, _settingsManager, _eventBus, NullLogger<FarewellMessageHandler>.Instance);
 
         // At 5,500: BroadcastScheduler (4) is blocked, ConnectionGreeting (3) and CommandReply (2) pass
