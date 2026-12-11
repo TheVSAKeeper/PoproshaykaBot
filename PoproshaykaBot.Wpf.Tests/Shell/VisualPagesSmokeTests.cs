@@ -283,6 +283,28 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(vm.Status, Is.EqualTo("Правило сохранено."));
                 Assert.That(errors.Count, Is.Zero, () => errors.Report);
             });
+
+            var profileId = Guid.NewGuid();
+            profiles.Mutate(data => data.Profiles.Add(new() { Id = profileId, Name = "Игры" }));
+            Invoke("_Копировать");
+            vm.Block = Guid.Empty;
+            vm.ProfileChoices.Single(choice => choice.Value == profileId).IsSelected = true;
+            Invoke("_Сохранить");
+
+            var copied = store.Load().Rules.Single(item => item.Id == vm.Draft!.Id);
+            Assert.That(copied.Id, Is.Not.EqualTo(rule.Id));
+            Assert.That(copied.Destinations, Is.EqualTo(rule.Destinations));
+            Assert.That(copied.AlternativeBlockId, Is.Not.Null);
+            var originalRow = vm.Groups.SelectMany(group => group.Rows).Single(row => row.Rule.Id == rule.Id);
+            vm.OpenCommand.Execute(originalRow);
+            vm.Block = copied.AlternativeBlockId;
+            Invoke("_Сохранить");
+            Invoke("Выше в блоке");
+            vm.FilterProfile = profileId;
+
+            var visible = vm.Groups.Single(group => group.Event.Trigger == AutomaticMessageTrigger.ObsOutputStopped).Rows;
+            Assert.That(visible.Select(row => row.Rule.Id), Is.EqualTo(new[] { rule.Id, copied.Id }));
+            Assert.That(errors.Count, Is.Zero, () => errors.Report);
         }
         finally
         {

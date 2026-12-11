@@ -34,6 +34,7 @@ public static class LegacyImportText
         [SettingsFileNames.ObsChatFileName] = "Оформление чата для OBS",
         [SettingsFileNames.ObsIntegrationFileName] = "Подключение к OBS",
         [SettingsFileNames.PollsFileName] = "Профили голосований",
+        [SettingsFileNames.AutomaticMessagesFileName] = "Правила автосообщений",
         [SettingsFileNames.PlatformLifecycleFileName] = "Автозапуск бота по площадкам",
         [SettingsFileNames.PollsHistoryFileName] = "История голосований",
         [SettingsFileNames.RecentCategoriesFileName] = "Недавние категории",

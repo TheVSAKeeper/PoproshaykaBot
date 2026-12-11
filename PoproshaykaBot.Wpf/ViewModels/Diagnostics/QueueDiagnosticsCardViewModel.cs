@@ -242,7 +242,7 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             && string.Equals(cached.Name, name, StringComparison.Ordinal)
             && ReferenceEquals(cached.ScheduleHint, scheduleHint)
             ? cached.MainRow
-            : new DiagnosticsCardRow(name, DiagnosticsFormat.Until(job.NextRunAt, now))
+            : new DiagnosticsCardRow(name, ScheduleValue(job, now))
             {
                 Hint = scheduleHint,
             };
@@ -279,6 +279,18 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             errorRow);
 
         return true;
+    }
+
+    private static string ScheduleValue(ScheduledJobStatus job, DateTimeOffset now)
+    {
+        var value = DiagnosticsFormat.Until(job.NextRunAt, now);
+        if (job.RuleId is null || job.Interval is not { } interval)
+        {
+            return value;
+        }
+
+        var state = job.NextRunAt is null ? "стоп" : value;
+        return $"{DiagnosticsFormat.Duration(interval)} · {state}";
     }
 
     private static string Schedule(ScheduledJobStatus job, DateTimeOffset now)
