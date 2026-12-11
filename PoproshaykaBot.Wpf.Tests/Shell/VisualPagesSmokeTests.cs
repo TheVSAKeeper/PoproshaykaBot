@@ -9,6 +9,7 @@ using KeepShell.Views.Controls;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Platforms;
@@ -199,6 +200,87 @@ public sealed class VisualPagesSmokeTests
                 Assert.That(page.Preview, Is.EqualTo("Привет, Алекс!"));
                 Assert.That(editor.Focusable && KeyboardNavigation.GetIsTabStop(editor), Is.True);
                 Assert.That(save.IsEnabled && save.Focusable && KeyboardNavigation.GetIsTabStop(save), Is.True);
+                Assert.That(errors.Count, Is.Zero, () => errors.Report);
+            });
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task AutomaticMessageRulesView_SavesTheExplicitObsDestinationThroughTheEditor()
+    {
+        var directory = Directory.CreateTempSubdirectory("pb-visual-automatic-rules-");
+        try
+        {
+            string FilePath(string name) => Path.Combine(directory.FullName, name);
+            var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, FilePath("settings.json"));
+            var polls = new PollsStore(filePath: FilePath("polls.json"));
+            var store = new AutomaticMessageStore(settings, polls, filePath: FilePath("automatic-messages.json"));
+            var catalog = new ChannelCatalogStore(filePath: FilePath("channels.json"));
+            var education = new ChannelKey(StreamingPlatform.YouTube, "education");
+            catalog.Mutate(data => data.Channels.Add(new()
+            {
+                Platform = education.Platform, ChannelId = education.ChannelId, DisplayName = "Образование",
+                ObsOutputName = "Образовательный эфир", IsConfigured = true,
+            }));
+            var profiles = new BroadcastProfilesStore(filePath: FilePath("profiles.json"));
+            var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+            var targets = new DefaultBroadcastPlatformTargetsProvider();
+            await using var scheduler = new BroadcastScheduler(
+                new BroadcastMessenger(new ChatPlatformRegistry([]), NullLogger<BroadcastMessenger>.Instance),
+                targets, settings, bus, TimeProvider.System, NullLogger<BroadcastScheduler>.Instance, profiles);
+            var vm = new AutomaticMessageRulesViewModel(store, catalog, profiles, scheduler,
+                new FakeUnsavedChangesPrompt { Answer = UnsavedChangesDecision.Discard },
+                new StubDialogService(), settings, polls);
+            vm.Refresh();
+            var view = new AutomaticMessageRulesView { DataContext = vm };
+            using var errors = BindingErrorSink.Attach();
+            errors.Clear();
+            using var host = VisualTestHost.Show(CreateHostWindow(view), 970, 850);
+            host.Settle();
+            Assert.That(vm.Groups.All(group => !group.IsExpanded), Is.True);
+
+            void Invoke(string content)
+            {
+                var button = Descendants<Button>(view).Single(item => Equals(item.Content, content));
+                Assert.That(button.Focusable && KeyboardNavigation.GetIsTabStop(button), Is.True, content);
+                ((IInvokeProvider)new ButtonAutomationPeer(button).GetPattern(PatternInterface.Invoke)!).Invoke();
+                host.Settle();
+            }
+
+            Invoke("_Добавить правило");
+            Invoke("_Сохранить");
+            Assert.That(vm.Status, Is.EqualTo("Укажите название правила."));
+            ((TextBox)view.FindName("RuleName")).Text = "Приглашение на игровую часть";
+            ((ComboBox)view.FindName("Trigger")).SelectedItem = vm.Events.Single(item => item.Trigger == AutomaticMessageTrigger.ObsOutputStopped);
+            host.Settle();
+            ((ComboBox)view.FindName("Output")).SelectedItem = "Образовательный эфир";
+            ((TextBox)view.FindName("MessageText")).Text = "Продолжение на https://youtube.com/@games";
+            CheckBox Check(string text) => Descendants<CheckBox>(view).Single(item => Equals(item.Content, text));
+            void Toggle(string text)
+            {
+                var check = Check(text);
+                Assert.That(check.Focusable && KeyboardNavigation.GetIsTabStop(check), Is.True, text);
+                ((IToggleProvider)new ToggleButtonAutomationPeer(check).GetPattern(PatternInterface.Toggle)!).Toggle();
+                host.Settle();
+            }
+            Toggle("Основной выход Twitch активен");
+            Toggle("В тот же чат");
+            Toggle("YouTube · Образование");
+            Invoke("_Сохранить");
+
+            var reopened = new AutomaticMessageStore(settings, polls, filePath: FilePath("automatic-messages.json"));
+            var rule = reopened.Load().Rules.Single(item => item.Trigger == AutomaticMessageTrigger.ObsOutputStopped);
+            Assert.Multiple(() =>
+            {
+                Assert.That(rule.Name, Is.EqualTo("Приглашение на игровую часть"));
+                Assert.That(rule.ObsOutputName, Is.EqualTo("Образовательный эфир"));
+                Assert.That(rule.Conditions.RequirePrimaryTwitchOutput, Is.True);
+                Assert.That(rule.Destinations, Is.EqualTo(new[] { new AutomaticMessageDestination(AutomaticMessageDestinationKind.Channel, education) }));
+                Assert.That(vm.Status, Is.EqualTo("Правило сохранено."));
                 Assert.That(errors.Count, Is.Zero, () => errors.Report);
             });
         }

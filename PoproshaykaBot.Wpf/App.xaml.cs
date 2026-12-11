@@ -731,6 +731,7 @@ public partial class App : Application
         services.AddSingleton<CommandsPageViewModel>();
         services.AddSingleton<BotMessagingNavigation>();
         services.AddSingleton<AutoMessagesPageViewModel>();
+        services.AddSingleton<AutomaticMessageRulesViewModel>();
         services.AddSingleton<BotPageViewModel>();
         services.TryAddSingleton(static _ => CreateThemePackLoader());
         services.AddSingleton<ThemeSelectionViewModel>();
