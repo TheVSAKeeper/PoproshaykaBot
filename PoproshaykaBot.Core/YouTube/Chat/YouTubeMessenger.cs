@@ -25,7 +25,8 @@ internal sealed class YouTubeMessenger(
     TimeProvider timeProvider,
     ILogger<YouTubeMessenger> logger,
     YouTubeSessionContext? sessionContext = null,
-    YouTubeAccountsStore? accountsStore = null)
+    YouTubeAccountsStore? accountsStore = null,
+    ChatDeliveryMetrics? deliveryMetrics = null)
     : IPlatformMessenger, IChatAccountMessenger, IHostedComponent, IDisposable
 {
     public const int QueueCapacity = 256;
@@ -201,7 +202,7 @@ internal sealed class YouTubeMessenger(
     {
         if (!CanSendAs(account))
         {
-            return new(ChatEnqueueResult.AuthorizationRequired);
+            return new(Skip(ChatEnqueueResult.AuthorizationRequired));
         }
 
         ArgumentException.ThrowIfNullOrWhiteSpace(streamId);
@@ -221,12 +222,12 @@ internal sealed class YouTubeMessenger(
             || channel != ChannelKey.FromId(StreamingPlatform.YouTube, broadcast.ChannelId)
             || !string.Equals(broadcast.VideoId, streamId, StringComparison.Ordinal))
         {
-            return new(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable);
+            return new(Skip(ChatEnqueueResult.NotConnected), ChatDeliveryStatus.ChatUnavailable);
         }
 
         if (!CanSendAs(account))
         {
-            return new(ChatEnqueueResult.AuthorizationRequired, ChatDeliveryStatus.AuthorizationRequired);
+            return new(Skip(ChatEnqueueResult.AuthorizationRequired), ChatDeliveryStatus.AuthorizationRequired);
         }
 
         var completion = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -245,13 +246,13 @@ internal sealed class YouTubeMessenger(
 
         if (chunks.Count == 0)
         {
-            return ChatEnqueueResult.EmptyMessage;
+            return Skip(ChatEnqueueResult.EmptyMessage);
         }
 
         if (!targetChannelProvider.Current.IsSendingAllowed)
         {
             logger.LogDebug("YouTubeMessenger: отправка пропущена – включён режим наблюдателя");
-            return ChatEnqueueResult.ObserverMode;
+            return Skip(ChatEnqueueResult.ObserverMode);
         }
 
         var broadcast = activeBroadcastSource.CurrentBroadcast;
@@ -262,7 +263,7 @@ internal sealed class YouTubeMessenger(
             || (expectedStreamId is not null && !string.Equals(broadcast?.VideoId, expectedStreamId, StringComparison.Ordinal)))
         {
             logger.LogDebug("YouTubeMessenger: отправка пропущена – активный чат эфира отсутствует");
-            return ChatEnqueueResult.NotConnected;
+            return Skip(ChatEnqueueResult.NotConnected);
         }
 
         Channel<YouTubeSendItem> channel;
@@ -271,7 +272,7 @@ internal sealed class YouTubeMessenger(
         {
             if (_disposed || !_isRunning)
             {
-                return ChatEnqueueResult.QueueClosed;
+                return Skip(ChatEnqueueResult.QueueClosed);
             }
 
             channel = _channel;
@@ -284,7 +285,7 @@ internal sealed class YouTubeMessenger(
         if (!quotaGovernor.CanAfford(priority, YouTubeRestLiveChatSendClient.InsertQuotaCost))
         {
             LogQuotaSuppressedOnce(pacificDate, priority, "недостаточно локальной квоты на входе");
-            return ChatEnqueueResult.QuotaBudgetReached;
+            return Skip(ChatEnqueueResult.QuotaBudgetReached);
         }
 
         var ttl = priority == YouTubeQuotaPriority.ScheduledBroadcast
@@ -293,22 +294,27 @@ internal sealed class YouTubeMessenger(
         var item = new YouTubeSendItem(chunks, priority, commandResponse, liveChatId, pacificDate, nowUtc + ttl, channelKey,
             origin, sender, completion);
 
-        if (!channel.Writer.TryWrite(item))
+        var accepted = deliveryMetrics?.TryAccept(StreamingPlatform.YouTube, channel.Writer, item)
+            ?? channel.Writer.TryWrite(item);
+        if (!accepted)
         {
             lock (_sync)
             {
                 if (_disposed || !_isRunning || channel.Reader.Completion.IsCompleted)
                 {
-                    return ChatEnqueueResult.QueueClosed;
+                    return Skip(ChatEnqueueResult.QueueClosed);
                 }
             }
 
             logger.LogWarning("YouTubeMessenger: очередь переполнена, сообщение отброшено");
-            return ChatEnqueueResult.QueueFull;
+            return Skip(ChatEnqueueResult.QueueFull);
         }
 
         return ChatEnqueueResult.Queued;
     }
+
+    private ChatEnqueueResult Skip(ChatEnqueueResult result) =>
+        deliveryMetrics?.RecordSkipped(StreamingPlatform.YouTube, result) ?? result;
 
     public void Reply(
         string replyToMessageId,
@@ -320,6 +326,7 @@ internal sealed class YouTubeMessenger(
     {
         if (string.IsNullOrWhiteSpace(text))
         {
+            Skip(ChatEnqueueResult.EmptyMessage);
             return;
         }
 
@@ -521,7 +528,7 @@ internal sealed class YouTubeMessenger(
                     var cancelStatus = sendAttempted || sentParts > 0
                         ? ChatDeliveryStatus.Unconfirmed
                         : ChatDeliveryStatus.QueueClosed;
-                    item.Completion?.TrySetResult(new(ChatEnqueueResult.Queued, cancelStatus, sentParts));
+                    CompleteDelivery(item, cancelStatus, sentParts);
                     throw;
                 }
                 catch (Exception ex)
@@ -531,7 +538,7 @@ internal sealed class YouTubeMessenger(
                     logger.LogWarning(ex, "YouTubeMessenger: неожиданная ошибка при обработке сообщения из очереди");
                 }
 
-                item.Completion?.TrySetResult(new(ChatEnqueueResult.Queued, status, sentParts));
+                CompleteDelivery(item, status, sentParts);
             }
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -546,7 +553,7 @@ internal sealed class YouTubeMessenger(
             channel.Writer.TryComplete();
             while (channel.Reader.TryRead(out var pending))
             {
-                pending.Completion?.TrySetResult(new(ChatEnqueueResult.Queued, ChatDeliveryStatus.QueueClosed));
+                CompleteDelivery(pending, ChatDeliveryStatus.QueueClosed, 0);
             }
 
             lock (_sync)
@@ -557,6 +564,12 @@ internal sealed class YouTubeMessenger(
                 }
             }
         }
+    }
+
+    private void CompleteDelivery(YouTubeSendItem item, ChatDeliveryStatus status, int sentParts)
+    {
+        deliveryMetrics?.RecordDelivery(StreamingPlatform.YouTube, status);
+        item.Completion?.TrySetResult(new(ChatEnqueueResult.Queued, status, sentParts));
     }
 
     private async Task<ChatDeliveryStatus> SendChunkWithRetryAsync(YouTubeSendItem item, string chunk, CancellationToken ct)

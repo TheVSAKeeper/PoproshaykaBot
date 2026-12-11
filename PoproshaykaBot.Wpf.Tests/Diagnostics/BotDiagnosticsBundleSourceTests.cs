@@ -198,6 +198,9 @@ public class BotDiagnosticsBundleSourceTests
     public async Task Снимок_без_YouTube_источников_пишет_строки_отсутствия_данных()
     {
         await using var provider = BuildProvider(withYouTubeSources: false);
+        var drops = provider.GetRequiredService<SseDropMetrics>();
+        drops.IncrementClientDrops();
+        provider.GetRequiredService<IBroadcastMessenger>().Send(StreamingPlatform.YouTube, "приветствие", ChatSendCategory.Greeting);
         var source = new BotDiagnosticsBundleSource(
             provider.GetServices<ISettingsSnapshotContributor>(),
             provider.GetRequiredService<DiagnosticsSnapshotSource>(),
@@ -210,6 +213,9 @@ public class BotDiagnosticsBundleSourceTests
             Assert.That(snapshotEntry.Text, Does.Contain("Мониторинг YouTube: данных нет"));
             Assert.That(snapshotEntry.Text, Does.Contain("Чат YouTube: данных нет"));
             Assert.That(snapshotEntry.Text, Does.Contain("Квота YouTube: данных нет"));
+            Assert.That(snapshotEntry.Text, Does.Contain("потери в общей очереди 0, потери в очередях клиентов 1"));
+            Assert.That(snapshotEntry.Text, Does.Contain("Отправки YouTube: пропущено до очереди 1, принято 0, отправлено 0, ошибок после приёма 0"));
+            Assert.That(snapshotEntry.Text, Does.Contain("Отправки Twitch: пропущено до очереди 0"));
         }
     }
 

@@ -143,6 +143,14 @@ public sealed class ChatDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher pu
             {
                 Hint = DiagnosticsFormat.Moment(chat.LastMessageAt),
             },
+            new($"Начало разрыва {platform}", DiagnosticsFormat.Ago(chat.LastGapStartedAt, capturedAt))
+            {
+                Hint = DiagnosticsFormat.Moment(chat.LastGapStartedAt),
+            },
+            new($"Восстановление чата {platform}", DiagnosticsFormat.Ago(chat.LastSubscriptionRestoredAt, capturedAt))
+            {
+                Hint = DiagnosticsFormat.Moment(chat.LastSubscriptionRestoredAt),
+            },
         ]);
         return state;
     }

@@ -22,7 +22,8 @@ public sealed class ChatSender(
     ILogger<ChatSender> logger,
     PlatformChannelRegistry? channelRegistry = null,
     TwitchChannelAuthorization? authorization = null,
-    [FromKeyedServices(TwitchEndpoints.HelixBroadcasterClient)] ITwitchHelixClient? broadcasterHelix = null)
+    [FromKeyedServices(TwitchEndpoints.HelixBroadcasterClient)] ITwitchHelixClient? broadcasterHelix = null,
+    ChatDeliveryMetrics? deliveryMetrics = null)
     : IHostedComponent
 {
     private const int MaxMessageLength = 500;
@@ -143,14 +144,12 @@ public sealed class ChatSender(
 
     public ChatEnqueueResult Enqueue(string message, string? replyParentMessageId, CommandResponseMark? commandResponse, ChatOrigin? origin = null)
     {
-        return Enqueue(message, replyParentMessageId, commandResponse, null, origin);
+        return EnqueueWithDelivery(message, replyParentMessageId, commandResponse, null, origin).EnqueueResult;
     }
 
     public TrackedChatSend EnqueueTracked(string message, CommandResponseMark? commandResponse = null)
     {
-        List<Task<ChatDeliveryStatus>> parts = [];
-        var result = Enqueue(message, null, commandResponse, null, null, parts);
-        return new(result, result == ChatEnqueueResult.Queued ? AggregateDeliveryAsync(parts) : null);
+        return EnqueueWithDelivery(message, null, commandResponse, null, null, trackDelivery: true);
     }
 
     public bool CanSendAs(ChatSenderAccount account)
@@ -169,27 +168,45 @@ public sealed class ChatSender(
     {
         if (channelRegistry?.GetBinding(StreamingPlatform.Twitch) is not { } binding || binding.Key != channel)
         {
-            return new(ChatEnqueueResult.NotConnected, ChatDeliveryStatus.ChatUnavailable);
+            return new(Skip(ChatEnqueueResult.NotConnected), ChatDeliveryStatus.ChatUnavailable);
         }
 
         if (!CanSendAs(account))
         {
-            return new(ChatEnqueueResult.AuthorizationRequired, ChatDeliveryStatus.AuthorizationRequired);
+            return new(Skip(ChatEnqueueResult.AuthorizationRequired), ChatDeliveryStatus.AuthorizationRequired);
         }
 
-        var parts = new List<Task<ChatDeliveryStatus>>();
-        var result = Enqueue(text, replyToMessageId, mark, null, null, parts, new(binding, account));
-        return result == ChatEnqueueResult.Queued
-            ? await AggregateDeliveryAsync(parts).ConfigureAwait(false)
-            : new(result);
+        var receipt = EnqueueWithDelivery(text, replyToMessageId, mark, null, null, new(binding, account), trackDelivery: true);
+        return receipt.Delivery is { } delivery
+            ? await delivery.ConfigureAwait(false)
+            : new(receipt.EnqueueResult);
     }
 
-    private static async Task<ChatAccountSendResult> AggregateDeliveryAsync(List<Task<ChatDeliveryStatus>> parts)
+    private TrackedChatSend EnqueueWithDelivery(
+        string message, string? replyParentMessageId, CommandResponseMark? mark,
+        WhisperRoute? whisper, ChatOrigin? origin, AddressedSend? addressed = null, bool trackDelivery = false)
+    {
+        List<Task<ChatDeliveryStatus>>? parts = trackDelivery || deliveryMetrics is not null ? [] : null;
+        var result = Enqueue(message, replyParentMessageId, mark, whisper, origin, parts, addressed);
+        if (result != ChatEnqueueResult.Queued)
+        {
+            return new(Skip(result));
+        }
+
+        deliveryMetrics?.RecordAccepted(StreamingPlatform.Twitch);
+        return new(result, parts is null ? null : AggregateDeliveryAsync(parts));
+    }
+
+    private ChatEnqueueResult Skip(ChatEnqueueResult result) =>
+        deliveryMetrics?.RecordSkipped(StreamingPlatform.Twitch, result) ?? result;
+
+    private async Task<ChatAccountSendResult> AggregateDeliveryAsync(List<Task<ChatDeliveryStatus>> parts)
     {
         var outcomes = await Task.WhenAll(parts).ConfigureAwait(false);
         var sent = outcomes.Count(outcome => outcome == ChatDeliveryStatus.Sent);
         var result = sent == outcomes.Length ? ChatDeliveryStatus.Sent
             : outcomes.First(outcome => outcome != ChatDeliveryStatus.Sent);
+        deliveryMetrics?.RecordDelivery(StreamingPlatform.Twitch, result);
         return new(ChatEnqueueResult.Queued, result, sent);
     }
 
@@ -212,7 +229,7 @@ public sealed class ChatSender(
             whisper = new(toUserId);
         }
 
-        Enqueue(message, fallbackReplyParentMessageId, commandResponse, whisper, origin);
+        _ = EnqueueWithDelivery(message, fallbackReplyParentMessageId, commandResponse, whisper, origin);
         return Task.CompletedTask;
     }
 

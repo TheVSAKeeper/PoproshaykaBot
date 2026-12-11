@@ -379,7 +379,7 @@ internal sealed class YouTubeChatIngestionService
         {
             await _readSession.MarkIngestionStoppedAsync(_timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
 
-            _status.WaitForTransport(ConnectionState.Connecting, ChatReadIssue.WaitingForActiveBroadcast);
+            _status.WaitForTransport(ConnectionState.Connecting, ChatReadIssue.WaitingForActiveBroadcast, _timeProvider.GetUtcNow());
 
             return WaitingBroadcastInterval;
         }
@@ -395,7 +395,7 @@ internal sealed class YouTubeChatIngestionService
             {
                 await _readSession.MarkIngestionStoppedAsync(_timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
 
-                _status.WaitForTransport(ConnectionState.Disconnected, ChatReadIssue.MissingBotAuth);
+                _status.WaitForTransport(ConnectionState.Disconnected, ChatReadIssue.MissingBotAuth, _timeProvider.GetUtcNow());
 
                 return WaitingBroadcastInterval;
             }
@@ -459,7 +459,7 @@ internal sealed class YouTubeChatIngestionService
                 {
                     await _readSession.MarkIngestionStoppedAsync(_timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
 
-                    _status.WaitForTransport(ConnectionState.Disconnected, ChatReadIssue.MissingBotAuth);
+                    _status.WaitForTransport(ConnectionState.Disconnected, ChatReadIssue.MissingBotAuth, _timeProvider.GetUtcNow());
 
                     return WaitingBroadcastInterval;
                 }
@@ -653,8 +653,9 @@ internal sealed class YouTubeChatIngestionService
 
         if (selectedTransport == YouTubeChatTransportKind.OfficialGrpc)
         {
-            var elapsed = _timeProvider.GetUtcNow() - openedAt;
-            var rapidCloses = _status.RecordGrpcClose(elapsed < RapidCloseThreshold);
+            var now = _timeProvider.GetUtcNow();
+            var elapsed = now - openedAt;
+            var rapidCloses = _status.RecordGrpcClose(elapsed < RapidCloseThreshold, now);
 
             if (rapidCloses >= 3)
             {
@@ -783,7 +784,7 @@ internal sealed class YouTubeChatIngestionService
 
         await _readSession.MarkIngestionStoppedAsync(_timeProvider.GetUtcNow(), ct).ConfigureAwait(false);
 
-        _status.WaitForTransport(ConnectionState.Disconnected, ChatReadIssue.QuotaExhausted);
+        _status.WaitForTransport(ConnectionState.Disconnected, ChatReadIssue.QuotaExhausted, _timeProvider.GetUtcNow());
 
         var nowUtc = _timeProvider.GetUtcNow();
         var window = PacificQuotaClock.GetWindow(nowUtc);
@@ -815,7 +816,7 @@ internal sealed class YouTubeChatIngestionService
     {
         var switchedToRest = countTowardsGrpcFallback
             && (_compositeReader?.RecordGrpcTransientFailure() ?? false);
-        var failures = _status.Reconnect(issue);
+        var failures = _status.Reconnect(issue, _timeProvider.GetUtcNow());
 
         if (switchedToRest)
         {

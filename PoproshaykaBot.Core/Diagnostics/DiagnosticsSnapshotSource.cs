@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Broadcast;
+using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
@@ -39,7 +40,8 @@ public sealed class DiagnosticsSnapshotSource(
     IYouTubeChatDiagnostics? youtubeChat = null,
     IYouTubeQuotaGovernor? youtubeQuota = null,
     ObsIntegrationStore? obsIntegrationStore = null,
-    IChatPlatformRegistry? platformRegistry = null)
+    IChatPlatformRegistry? platformRegistry = null,
+    ChatDeliveryMetrics? deliveryMetrics = null)
 {
     public DiagnosticsSnapshot Capture() => Capture(includeHistory: false);
 
@@ -75,7 +77,10 @@ public sealed class DiagnosticsSnapshotSource(
             youtubeQuota is null ? null : Read(nameof(YouTubeQuotaStatus), youtubeQuota.CaptureDiagnostics),
             activeBroadcastStore is null ? null : Read(nameof(ActiveBroadcastStore), () => activeBroadcastStore.LastSaveError),
             CapturePlatformChats(),
-            includeHistory ? Read(nameof(DiagnosticsSnapshot.MemoryHistory), memoryUsageSink.CaptureHistory) : null);
+            includeHistory ? Read(nameof(DiagnosticsSnapshot.MemoryHistory), memoryUsageSink.CaptureHistory) : null,
+            deliveryMetrics is null ? null : Read(nameof(ChatDeliveryCounts),
+                () => deliveryMetrics.Capture(platformRegistry?.All.Select(static platform => platform.Id)
+                    ?? [StreamingPlatform.Twitch])));
     }
 
     private static ConnectionState ToConnectionState(StreamMonitoringStatus? status)
@@ -97,7 +102,9 @@ public sealed class DiagnosticsSnapshotSource(
             ToConnectionState(host.CurrentStatus),
             host.LastMessageAt,
             host.ReconnectAttempt,
-            host.ReconnectLimit);
+            host.ReconnectLimit,
+            host.LastKeepaliveAt,
+            host.LastNotificationAt);
     }
 
     private EventSubStatus? ReadEventSub(EventSubConnectionHost host)
@@ -145,23 +152,25 @@ public sealed class DiagnosticsSnapshotSource(
     private ObsConnectionStatus CaptureObs()
     {
         var current = obs.CurrentStatus;
+        var attempts = obs.ConnectionAttempts;
         var isEnabled = obsIntegrationStore?.Load().Enabled;
         return new(
-            ResolveObsState(current),
+            ResolveObsState(current, attempts),
             obs.LastEventAt,
             isEnabled,
             current.ObsWebSocketVersion,
-            current.ErrorMessage);
+            current.ErrorMessage,
+            attempts);
     }
 
-    private ConnectionState ResolveObsState(ObsConnectionSnapshot current)
+    private ConnectionState ResolveObsState(ObsConnectionSnapshot current, ObsConnectionAttempts attempts)
     {
         if (obs.IsConnected)
         {
             return ConnectionState.Connected;
         }
 
-        if (current.ErrorMessage is not null)
+        if (current.ErrorMessage is not null || attempts.Failure != ObsConnectionFailure.None)
         {
             return ConnectionState.Failed;
         }

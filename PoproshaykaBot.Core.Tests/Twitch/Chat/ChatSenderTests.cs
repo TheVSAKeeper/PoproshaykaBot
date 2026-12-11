@@ -36,7 +36,9 @@ public class ChatSenderTests
         _tracker = new(_time);
 
         _logger = new();
-        _sender = new(_helix, _broadcasterIdProvider, _botUserIdProvider, _targetChannel, _tracker, _logger);
+        _deliveryMetrics = new();
+        _sender = new(_helix, _broadcasterIdProvider, _botUserIdProvider, _targetChannel, _tracker, _logger,
+            deliveryMetrics: _deliveryMetrics);
     }
 
     private ITwitchHelixClient _helix = null!;
@@ -47,6 +49,7 @@ public class ChatSenderTests
     private CommandResponseTracker _tracker = null!;
     private RecordingLogger<ChatSender> _logger = null!;
     private ChatSender _sender = null!;
+    private ChatDeliveryMetrics _deliveryMetrics = null!;
 
     [Test]
     public async Task Addressed_Response_Uses_Original_Broadcaster_And_Rejects_Closed_Connection()
@@ -103,6 +106,7 @@ public class ChatSenderTests
     public async Task TrackedSend_RechecksChannelAndObserverModeAfterEnqueue(ChatDeliveryStatus expected)
     {
         _helix.SendChatMessageAsync("1", "2", "рассылка", null, Arg.Any<CancellationToken>()).Returns("sent-id");
+        Assert.That(_sender.Enqueue(string.Empty, null, null), Is.EqualTo(ChatEnqueueResult.EmptyMessage));
         var receipt = _sender.EnqueueTracked("рассылка");
         Assert.That(receipt.EnqueueResult, Is.EqualTo(ChatEnqueueResult.Queued));
         Assert.That(receipt.Delivery!.IsCompleted, Is.False);
@@ -124,6 +128,9 @@ public class ChatSenderTests
         {
             Assert.That(delivery.DeliveryStatus, Is.EqualTo(expected));
             Assert.That(delivery.SentParts, Is.EqualTo(expected == ChatDeliveryStatus.Sent ? 1 : 0));
+            Assert.That(_deliveryMetrics.Capture([StreamingPlatform.Twitch]).Single(),
+                Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.Twitch, 1, 1,
+                    expected == ChatDeliveryStatus.Sent ? 1 : 0, expected == ChatDeliveryStatus.Sent ? 0 : 1)));
         });
         await _helix.Received(expected == ChatDeliveryStatus.Sent ? 1 : 0)
             .SendChatMessageAsync("1", "2", "рассылка", null, Arg.Any<CancellationToken>());

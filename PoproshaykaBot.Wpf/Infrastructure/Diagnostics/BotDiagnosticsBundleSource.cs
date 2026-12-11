@@ -375,23 +375,29 @@ public sealed class BotDiagnosticsBundleSource(
     {
         foreach (var session in snapshot.EventSub)
         {
-            builder.AppendLine($"EventSub {session.Role}: {session.State}, последнее сообщение {Moment(session.LastMessageAt)}, "
+            builder.AppendLine($"EventSub {session.Role}: {session.State}, последний keepalive {Moment(session.LastKeepaliveAt)}, "
+                + $"последнее прикладное событие {Moment(session.LastNotificationAt)}, "
                 + $"попытка {session.ReconnectAttempt} из {session.ReconnectLimit}");
         }
 
         builder.AppendLine(snapshot.Chat is { } chat
-            ? $"Чат: {chat.State}, канал {chat.Channel ?? DiagnosticsFormat.Unset}, вход {Moment(chat.JoinedAt)}, последнее сообщение {Moment(chat.LastMessageAt)}"
-            : "Чат: данных нет");
+            ? $"Чат Twitch: {chat.State}, канал {chat.Channel ?? DiagnosticsFormat.Unset}, вход {Moment(chat.JoinedAt)}, "
+                + $"последнее сообщение {Moment(chat.LastMessageAt)}, начало разрыва {Moment(chat.LastGapStartedAt)}, "
+                + $"подписка восстановлена {Moment(chat.LastSubscriptionRestoredAt)}"
+            : "Чат Twitch: данных нет");
 
         builder.AppendLine(snapshot.Obs is { } obs
-            ? $"OBS: {obs.State}, последний обмен {Moment(obs.LastEventAt)}"
+            ? $"OBS: {obs.State}, последнее событие {Moment(obs.LastEventAt)}, "
+                + $"последнее подключение {Moment(obs.Attempts?.LastConnectedAt)}, "
+                + $"отказ подключения: {DiagnosticsFormat.Describe(obs.Attempts?.Failure)}, "
+                + $"повторов после отказа: {obs.Attempts?.RetryCount.ToString(CultureInfo.InvariantCulture) ?? DiagnosticsFormat.Unset}"
             : "OBS: данных нет");
 
         if (snapshot.Sse is { } sse)
         {
             var running = sse.Running ? "работает" : "остановлен";
 
-            builder.AppendLine($"Веб-сервер: {running}, клиентов {sse.ClientCount}, отброшено {sse.DroppedMessageCount}");
+            builder.AppendLine($"Веб-сервер: {running}, клиентов {sse.ClientCount}, потери в общей очереди {sse.DroppedMessageCount}, потери в очередях клиентов {sse.ClientDroppedMessageCount}");
         }
         else
         {
@@ -468,7 +474,8 @@ public sealed class BotDiagnosticsBundleSource(
                 $"Чат YouTube: {DiagnosticsFormat.Describe(ytChat.State)} ({transportText}{issueSuffix}), "
                 + $"канал {ytChat.Channel ?? DiagnosticsFormat.Unset}, чат {ytChat.LiveChatId ?? DiagnosticsFormat.Unset}, "
                 + $"сообщений {DiagnosticsFormat.Number(ytChat.ReceivedMessages)}, разрывов курсора {ytChat.GapCount}, "
-                + $"последнее сообщение {Moment(ytChat.LastMessageAt)}");
+                + $"последнее сообщение {Moment(ytChat.LastMessageAt)}, начало разрыва {Moment(ytChat.LastGapStartedAt)}, "
+                + $"чат восстановлен {Moment(ytChat.LastSubscriptionRestoredAt)}");
         }
         else
         {
@@ -517,8 +524,21 @@ public sealed class BotDiagnosticsBundleSource(
     private static void AppendQueueAndJobs(StringBuilder builder, DiagnosticsSnapshot snapshot)
     {
         builder.AppendLine(snapshot.ChatQueue is { } queue
-            ? $"Очередь чата: {queue.Length} из {queue.Capacity}, отправлено {queue.SentCount}, сбоев {queue.FailedCount}, последняя отправка {Moment(queue.LastSentAt)}"
-            : "Очередь чата: данных нет");
+            ? $"Очередь Twitch: {queue.Length} из {queue.Capacity}, последняя отправка {Moment(queue.LastSentAt)}"
+            : "Очередь Twitch: данных нет");
+
+        if (snapshot.ChatDeliveries is { Count: > 0 } deliveries)
+        {
+            foreach (var delivery in deliveries)
+            {
+                builder.AppendLine($"Отправки {delivery.Platform}: пропущено до очереди {delivery.SkippedBeforeQueue}, "
+                    + $"принято {delivery.Accepted}, отправлено {delivery.Sent}, ошибок после приёма {delivery.Failed}");
+            }
+        }
+        else
+        {
+            builder.AppendLine("Отправки по площадкам: данных нет");
+        }
 
         foreach (var job in snapshot.Jobs)
         {

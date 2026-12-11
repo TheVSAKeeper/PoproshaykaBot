@@ -373,17 +373,23 @@ public class YouTubeMessengerTests
     public async Task TrackedBroadcast_ConfirmsOnlyAfterYouTubeAcceptsMessage()
     {
         var response = new TaskCompletionSource<YouTubeInsertMessageResult>(TaskCreationOptions.RunContinuationsAsynchronously);
-        using var messenger = CreateMessenger(new StubSendClient((_, _, _, _) => response.Task));
+        var metrics = new ChatDeliveryMetrics();
+        using var messenger = CreateMessenger(new StubSendClient((_, _, _, _) => response.Task), metrics: metrics);
         var progress = new Progress<string>();
         await messenger.StartAsync(progress, CancellationToken.None);
+        Assert.That(messenger.Send(string.Empty), Is.EqualTo(ChatEnqueueResult.EmptyMessage));
         var receipt = messenger.SendTracked("рассылка", ChatSendCategory.ScheduledBroadcast);
 
         Assert.That(receipt.EnqueueResult, Is.EqualTo(ChatEnqueueResult.Queued));
         Assert.That(receipt.Delivery!.IsCompleted, Is.False);
+        Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+            Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 1, 1, 0, 0)));
         response.SetResult(new("confirmed-id", _clock.GetUtcNow()));
 
         var delivery = await receipt.Delivery.WaitAsync(TimeSpan.FromSeconds(5));
         Assert.That(delivery, Is.EqualTo(new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent, 1)));
+        Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+            Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 1, 1, 1, 0)));
         await messenger.StopAsync(progress, CancellationToken.None);
     }
 
@@ -605,7 +611,8 @@ public class YouTubeMessengerTests
         Assert.That(condition(), Is.True, "Ожидание завершения отправки с продвижением ManualTimeProvider истекло");
     }
 
-    private YouTubeMessenger CreateMessenger(IYouTubeLiveChatSendClient sendClient, YouTubeAccountsStore? accountsStore = null)
+    private YouTubeMessenger CreateMessenger(IYouTubeLiveChatSendClient sendClient, YouTubeAccountsStore? accountsStore = null,
+        ChatDeliveryMetrics? metrics = null)
     {
         return new YouTubeMessenger(
             sendClient,
@@ -616,7 +623,8 @@ public class YouTubeMessengerTests
             _responseTracker,
             _clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<YouTubeMessenger>.Instance,
-            accountsStore: accountsStore);
+            accountsStore: accountsStore,
+            deliveryMetrics: metrics);
     }
 
     private sealed class StubSendClient(

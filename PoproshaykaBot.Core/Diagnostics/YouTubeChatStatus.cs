@@ -20,10 +20,12 @@ public sealed record YouTubeChatStatus(
     long ReceivedMessages,
     int GapCount,
     int ReconnectAttempt,
-    TimeSpan? PollingInterval = null)
+    TimeSpan? PollingInterval = null,
+    DateTimeOffset? LastGapStartedAt = null,
+    DateTimeOffset? LastSubscriptionRestoredAt = null)
 {
     public ChatConnectionStatus ToChatConnectionStatus() =>
-        new(State, Channel, ConnectedSince, LastMessageAt, Issue);
+        new(State, Channel, ConnectedSince, LastMessageAt, Issue, LastGapStartedAt, LastSubscriptionRestoredAt);
 }
 
 public interface IYouTubeChatDiagnostics

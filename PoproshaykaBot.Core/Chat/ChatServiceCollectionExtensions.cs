@@ -21,6 +21,7 @@ public static class ChatServiceCollectionExtensions
 {
     public static IServiceCollection AddChatPipeline(this IServiceCollection services)
     {
+        services.TryAddSingleton<ChatDeliveryMetrics>();
         services.AddSingleton<ChatIngestionService>();
         services.AddHttpClient(TwitchRecentMessagesClient.HttpClientName, client =>
         {
