@@ -162,8 +162,8 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _viewModel.YouTubeModeChanged -= OnYouTubeModeChanged;
         }
 
-        ReleaseBrowser(WebView);
-        ReleaseBrowser(PlatformWebView);
+        ReleaseBrowser(WebView, _primaryBrowser);
+        ReleaseBrowser(PlatformWebView, _secondaryBrowser);
         _lifetime.Dispose();
     }
 
@@ -207,32 +207,38 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                 return;
             }
 
-            try
-            {
-                var suspended = await core.TrySuspendAsync();
-                if (!IsCurrentBrowser(browser) || !ReferenceEquals(browser.CoreWebView2, core))
-                {
-                    continue;
-                }
-
-                if (IsVisible)
-                {
-                    core.Resume();
-                    StateFor(browser).IsSuspended = false;
-                }
-                else if (suspended)
-                {
-                    StateFor(browser).IsSuspended = true;
-                }
-            }
-            catch (Exception exception) when (exception is not OperationCanceledException)
-            {
-                _viewModel?.Logger.LogDebug(exception, "Не удалось приостановить WebView2 чата трансляции");
-            }
+            var state = StateFor(browser);
+            await state.Lifetime.SuspendAsync(() => SuspendBrowserAsync(browser, core, state));
         }
     }
 
-    private void ReleaseBrowser(WebView2 browser)
+    private async Task SuspendBrowserAsync(WebView2 browser, CoreWebView2 core, BrowserState state)
+    {
+        try
+        {
+            var suspended = await core.TrySuspendAsync();
+            if (!IsCurrentBrowser(browser) || !ReferenceEquals(browser.CoreWebView2, core))
+            {
+                return;
+            }
+
+            if (IsVisible)
+            {
+                core.Resume();
+                state.IsSuspended = false;
+            }
+            else if (suspended)
+            {
+                state.IsSuspended = true;
+            }
+        }
+        catch (Exception exception) when (exception is not OperationCanceledException)
+        {
+            _viewModel?.Logger.LogDebug(exception, "Не удалось приостановить WebView2 чата трансляции");
+        }
+    }
+
+    private void ReleaseBrowser(WebView2 browser, BrowserState state)
     {
         if (browser.CoreWebView2 is { } core)
         {
@@ -243,7 +249,8 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             core.NewWindowRequested -= OnNewWindowRequested;
         }
 
-        browser.Dispose();
+        // HwndHost also disposes the browser at Dispatcher.ShutdownFinished if the dispatcher stops first.
+        state.Lifetime.Release(browser.Dispose);
     }
 
     private async Task OpenChatAsync(WebView2 browser, bool reload = false)
@@ -413,6 +420,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
     private WebView2 ReplaceBrowser(WebView2 browser)
     {
         var isPrimary = ReferenceEquals(browser, WebView);
+        var oldState = StateFor(browser);
         var host = (Grid)browser.Parent;
         var replacement = new WebView2 { Style = browser.Style, Name = browser.Name };
         if (BindingOperations.GetBindingBase(browser, WebView2.ZoomFactorProperty) is { } zoomBinding)
@@ -439,7 +447,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             _secondaryBrowser = new();
         }
 
-        ReleaseBrowser(browser);
+        ReleaseBrowser(browser, oldState);
         host.Children.Insert(index, replacement);
         return replacement;
     }
@@ -918,6 +926,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
 
     private sealed class BrowserState
     {
+        public ChatBrowserLifetime Lifetime { get; } = new();
         public (string DataFolder, string? ProfileName)? Session { get; set; }
         public int OpenRequest { get; set; }
         public Task? Initialization { get; set; }
