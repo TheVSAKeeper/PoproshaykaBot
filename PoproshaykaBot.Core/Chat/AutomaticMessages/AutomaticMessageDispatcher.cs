@@ -36,6 +36,13 @@ public sealed class AutomaticMessageDispatcher(
 
     public async Task DispatchAsync(AutomaticMessageFact fact, CancellationToken cancellationToken)
     {
+        await DispatchAsync(fact, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task DispatchAsync(
+        AutomaticMessageFact fact, Func<AutomaticMessageRule, string, bool>? composeLegacySourceReply,
+        CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (fact.SubjectId is { } subject && fact.Trigger is AutomaticMessageTrigger.PollEnded
             or AutomaticMessageTrigger.PollTerminated or AutomaticMessageTrigger.PollArchived)
@@ -47,11 +54,12 @@ public sealed class AutomaticMessageDispatcher(
         }
 
         var rules = AutomaticMessageSelector.Select(store.Load().Rules, fact);
-        var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact)).ToArray();
+        var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact, composeLegacySourceReply)).ToArray();
         await Task.WhenAll(deliveries).ConfigureAwait(false);
     }
 
-    private IEnumerable<Task> DispatchRule(AutomaticMessageRule rule, AutomaticMessageFact fact)
+    private IEnumerable<Task> DispatchRule(
+        AutomaticMessageRule rule, AutomaticMessageFact fact, Func<AutomaticMessageRule, string, bool>? composeLegacySourceReply)
     {
         var evt = AutomaticMessageCatalog.Find(rule.Trigger);
         if (evt is null || !CanDispatchProgress(rule, fact))
@@ -60,6 +68,15 @@ public sealed class AutomaticMessageDispatcher(
         }
 
         var text = MessageTemplate.For(rule.Text).WithValues(fact.TemplateValues).Render();
+        if (rule.PreserveLegacyChatComposition && composeLegacySourceReply is not null
+            && rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.SourceChat)
+            && rule.Destinations.All(destination => destination.Kind is AutomaticMessageDestinationKind.SourceChat or AutomaticMessageDestinationKind.Overlay)
+            && composeLegacySourceReply(rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.Overlay)
+                ? rule : rule with { ImageId = null }, text))
+        {
+            yield break;
+        }
+
         var channels = rule.Destinations.SelectMany(destination => ResolveChannels(destination, fact)).Distinct().ToArray();
         var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Chat);
         foreach (var channel in channels)

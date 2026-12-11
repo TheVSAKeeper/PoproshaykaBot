@@ -68,6 +68,7 @@ public sealed record AutomaticMessageRule
     public AutomaticMessageUnavailable Unavailable { get; init; }
     public Guid? AlternativeBlockId { get; init; }
     public bool Otherwise { get; init; }
+    public bool PreserveLegacyChatComposition { get; init; }
 }
 
 public sealed record AutomaticMessageFact(

@@ -201,7 +201,7 @@ public sealed class PlatformAudienceTracker(SettingsManager settingsManager)
         }
     }
 
-    private List<string> GetActiveDisplayNames()
+    internal List<string> GetActiveDisplayNames()
     {
         return _userIdToDisplayName.Values.ToList();
     }

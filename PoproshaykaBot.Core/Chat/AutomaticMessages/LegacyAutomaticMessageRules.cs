@@ -11,13 +11,16 @@ internal static class LegacyAutomaticMessageRules
         var chat = settings.ChatMessages;
         var broadcast = settings.Twitch.AutoBroadcast;
         var rules = target.Rules;
-        rules.Add(Chat(AutomaticMessageTrigger.FirstViewerMessage, BotMessageKeys.Welcome, chat.WelcomeEnabled, chat.Welcome));
-        var farewell = Chat(AutomaticMessageTrigger.ViewerFarewell, BotMessageKeys.Farewell, chat.FarewellEnabled, chat.Farewell);
+        rules.Add(Chat(AutomaticMessageTrigger.FirstViewerMessage, BotMessageKeys.Welcome, chat.WelcomeEnabled, chat.Welcome)
+            with { PreserveLegacyChatComposition = true });
+        var farewell = Chat(AutomaticMessageTrigger.ViewerFarewell, BotMessageKeys.Farewell, chat.FarewellEnabled, chat.Farewell)
+            with { PreserveLegacyChatComposition = true };
         rules.Add(farewell);
         target.FarewellCommandRuleId = farewell.Id;
         rules.Add(Chat(AutomaticMessageTrigger.BotConnected, BotMessageKeys.Connect, chat.ConnectionEnabled, chat.Connection)
             with { Unavailable = AutomaticMessageUnavailable.WaitForChat });
-        rules.Add(Chat(AutomaticMessageTrigger.BotDisconnecting, BotMessageKeys.Disconnect, chat.DisconnectionEnabled, chat.Disconnection));
+        rules.Add(Chat(AutomaticMessageTrigger.BotDisconnecting, BotMessageKeys.Disconnect, chat.DisconnectionEnabled, chat.Disconnection)
+            with { PreserveLegacyChatComposition = true });
         rules.Add(Stream(AutomaticMessageTrigger.StreamStarted, BotMessageKeys.StreamStart, broadcast.StreamStartMessage)
             with { Unavailable = AutomaticMessageUnavailable.WaitForChat });
         rules.Add(Stream(AutomaticMessageTrigger.StreamEnded, BotMessageKeys.StreamStop, broadcast.StreamStopMessage));
