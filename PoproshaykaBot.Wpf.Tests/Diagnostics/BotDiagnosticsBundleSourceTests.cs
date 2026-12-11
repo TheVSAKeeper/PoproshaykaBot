@@ -386,6 +386,46 @@ public class BotDiagnosticsBundleSourceTests
         }
     }
 
+    // Сборка старше метки запуска писала только время; к аварии такие строки привязывает окно от старта
+    // аварийного запуска до старта следующего, а дату даёт имя суточного файла.
+    [Test]
+    public void Аварийный_фрагмент_берёт_строки_старого_формата_по_времени_запуска()
+    {
+        var profile = Directory.CreateTempSubdirectory("diagnostics-old-log");
+        try
+        {
+            var time = new ManualTimeProvider();
+            var start = time.GetUtcNow();
+            var historyPath = Path.Combine(profile.FullName, RunStateStore.FileName);
+            var crashed = new RunStateStore(historyPath, time);
+            var launch = RunLaunchInfo.Capture(profile.FullName, afterUpdate: false);
+            crashed.BeginSession("3.2.4", launch: launch);
+            crashed.MarkFailure(RunStateStatus.FatalShutdown, new InvalidOperationException("сбой"));
+            time.Advance(TimeSpan.FromMinutes(1));
+            var history = new RunStateStore(historyPath, time);
+            history.BeginSession("3.2.5", launch: launch, runId: Guid.NewGuid());
+
+            string Line(int seconds, string body) =>
+                $"[{start.AddSeconds(seconds).ToLocalTime():HH:mm:ss.fff} INF] [Test] {body}";
+            File.WriteAllLines(Path.Combine(profile.FullName, $"log-{start.ToLocalTime():yyyyMMdd}.log"),
+            [
+                Line(-10, "прошлый запуск"),
+                Line(10, "перед аварией"),
+                Line(90, "следующий запуск"),
+            ]);
+            var source = new BotDiagnosticsBundleSource([], null!, NullLogger<BotDiagnosticsBundleSource>.Instance,
+                runStateStore: history, logging: new KeepShellLoggingOptions { LogsDirectory = profile.FullName });
+
+            var events = string.Join('\n', source.CollectIncident()!.NearbyEvents);
+
+            Assert.That(events, Does.Contain("перед аварией").And.Not.Contain("прошлый запуск").And.Not.Contain("следующий запуск"));
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
+
     [Test]
     public async Task Снимок_без_YouTube_источников_пишет_строки_отсутствия_данных()
     {

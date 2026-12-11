@@ -65,7 +65,8 @@ public sealed class BotDiagnosticsBundleSource(
     {
         var previousFailure = previousRun is { WasUnclean: true, Record: { } record }
             && record.ExitReason is null or AppExitReason.Failed ? record : null;
-        var failure = (runStateStore?.ReadLaunchHistory(logger) ?? [])
+        var history = runStateStore?.ReadLaunchHistory(logger) ?? [];
+        var failure = history
             .Where(item => item.Status is not (RunStateStatus.None or RunStateStatus.Running)
                 || item.ExitReason == AppExitReason.Failed)
             .Append(previousFailure)
@@ -77,21 +78,26 @@ public sealed class BotDiagnosticsBundleSource(
         }
 
         var events = new List<string>();
-        if (failure.RunId is { } runId)
+        if (logging is not null)
         {
-            if (logging is not null)
-            {
-                events.AddRange(BotDiagnosticLog.Read(logging, logger)
-                    .Where(entry => entry.RunId == runId)
-                    .TakeLast(MaxIncidentLogEvents)
-                    .Select(entry => entry.Timestamp is { } timestamp ? $"{timestamp:O} | {entry.Line}" : entry.Line));
-            }
+            // Строки журнала без метки запуска пишет сборка старше этой; к аварии их привязывает только время –
+            // от старта аварийного запуска до старта следующего. Единственный экземпляр бота не даёт
+            // двум запускам писать в журнал одновременно.
+            var nextStart = history.Select(item => item.StartedAtUtc).Where(start => start > failure.StartedAtUtc)
+                .Order().Cast<DateTimeOffset?>().FirstOrDefault();
+            events.AddRange(BotDiagnosticLog.Read(logging, logger)
+                .Where(entry => entry.RunId is { } id
+                    ? id == failure.RunId
+                    : entry.Timestamp is { } at && at >= failure.StartedAtUtc && (nextStart is null || at < nextStart))
+                .TakeLast(MaxIncidentLogEvents)
+                .Select(entry => entry.Timestamp is { } timestamp ? $"{timestamp:O} | {entry.Line}" : entry.Line));
+        }
 
-            if (updateAttempts?.ReadDiagnostic() is { RunId: var attemptRunId, Text: { } attempt }
-                && attemptRunId == runId)
-            {
-                events.Add(attempt);
-            }
+        if (failure.RunId is { } runId
+            && updateAttempts?.ReadDiagnostic() is { RunId: var attemptRunId, Text: { } attempt }
+            && attemptRunId == runId)
+        {
+            events.Add(attempt);
         }
 
         var cause = failure.Status == RunStateStatus.Running && failure.ExitReason is null
