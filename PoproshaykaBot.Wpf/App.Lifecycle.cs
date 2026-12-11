@@ -60,7 +60,7 @@ public partial class App
             return false;
         }
 
-        _runStateStore?.ClearCleanExit();
+        _runStateStore?.ClearCleanExit(reason: AppExitReason.ForcedRestart);
         HostLog.Information("Завершение работы приложения ({Reason}), код выхода {ExitCode}", AppExitReason.ForcedRestart, -1);
         Log.CloseAndFlush();
         Process.GetCurrentProcess().Kill();

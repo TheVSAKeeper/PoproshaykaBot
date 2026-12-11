@@ -32,7 +32,8 @@ public sealed class BotDiagnosticsBundleSource(
     ActiveBroadcastStore? activeBroadcastStore = null,
     PollHistoryStore? pollHistoryStore = null,
     Func<string?>? webView2VersionProvider = null,
-    Func<IReadOnlyList<DisplayMonitorInfo>>? displayMonitorProvider = null) : IDiagnosticsBundleSource
+    Func<IReadOnlyList<DisplayMonitorInfo>>? displayMonitorProvider = null,
+    RunStateStore? runStateStore = null) : IDiagnosticsBundleSource
 {
     private const int MaxBindingErrorLines = 30;
     private const int MaxBindingMessageLength = 240;
@@ -52,6 +53,46 @@ public sealed class BotDiagnosticsBundleSource(
         {
             yield return snapshotEntry;
         }
+
+        if (runStateStore is not null && Build("launch-history.txt", BuildLaunchHistory) is { } launchHistory)
+        {
+            yield return launchHistory;
+        }
+    }
+
+    private string BuildLaunchHistory()
+    {
+        var builder = new StringBuilder();
+        foreach (var record in runStateStore!.ReadLaunchHistory(logger))
+        {
+            if (record.Launch is not { } launch)
+            {
+                continue;
+            }
+
+            var exit = record.Status switch
+            {
+                RunStateStatus.MemoryWatchdog => "превышен предел памяти",
+                RunStateStatus.ShutdownWatchdog => "превышено время завершения работы",
+                RunStateStatus.StartupFailed => "ошибка запуска",
+                RunStateStatus.StopFailed => "ошибка завершения работы",
+                RunStateStatus.FatalShutdown => "непредвиденная ошибка",
+                _ => record.ExitReason switch
+                {
+                    AppExitReason.Normal => "штатное завершение",
+                    AppExitReason.AlreadyRunning => "другая копия уже запущена",
+                    AppExitReason.Failed => "ошибка приложения",
+                    AppExitReason.UpdatePending => "перезапуск для обновления",
+                    AppExitReason.Restart or AppExitReason.ForcedRestart => "перезапуск по команде пользователя",
+                    _ => "причина завершения не записана",
+                },
+            };
+            builder.AppendLine($"{Moment(record.StartedAtUtc)} | {launch.ExecutableName ?? DiagnosticsFormat.Unset} | "
+                + $"версия {record.Version} | коммит {record.Commit ?? DiagnosticsFormat.Unset} | процесс {launch.Architecture} | "
+                + $"профиль {launch.ProfileId} | запуск после обновления: {YesNo(launch.AfterUpdate)} | {exit}");
+        }
+
+        return builder.ToString();
     }
 
     private static void Append(StringBuilder builder, string store, string description)

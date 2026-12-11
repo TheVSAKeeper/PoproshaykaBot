@@ -7,7 +7,9 @@ public sealed record RunStateRecord(
     string? Commit,
     RunStateStatus Status,
     string? ExceptionType,
-    DateTimeOffset UpdatedAtUtc);
+    DateTimeOffset UpdatedAtUtc,
+    RunLaunchInfo? Launch = null,
+    AppExitReason? ExitReason = null);
 
 public sealed record PreviousRunState(bool WasUnclean, RunStateRecord? Record)
 {

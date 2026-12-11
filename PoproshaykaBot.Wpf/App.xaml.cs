@@ -243,7 +243,7 @@ public partial class App : Application
                 return;
             }
 
-            _previousRunState = BeginRunStateSession(AppInfo.Version, AppBuildBadge.StartupLine);
+            _previousRunState = BeginRunStateSession(_isFinalizeUpdate);
 
             ReportEnvironment(e.Args, _previousRunState);
 
@@ -496,7 +496,11 @@ public partial class App : Application
 
         if (stoppedCleanly && !IsFatalShutdown && _exitReason is not (AppExitReason.AlreadyRunning or AppExitReason.Failed))
         {
-            _runStateStore?.ClearCleanExit();
+            _runStateStore?.ClearCleanExit(reason: _exitReason == AppExitReason.None ? AppExitReason.Normal : _exitReason);
+        }
+        else
+        {
+            _runStateStore?.RecordExit(_exitReason);
         }
 
         TaskScheduler.UnobservedTaskException -= OnUnobservedTaskException;
@@ -814,6 +818,10 @@ public partial class App : Application
         services.AddKeepShellLogging(_logging!);
         services.AddSingleton(_unhandledExceptionJournal);
         services.AddSingleton(_previousRunState);
+        if (_runStateStore is { } runStateStore)
+        {
+            services.AddSingleton(runStateStore);
+        }
         services.AddSingleton(UnobservedTaskExceptions);
 
         var provider = services.BuildServiceProvider(new ServiceProviderOptions
@@ -1128,11 +1136,14 @@ public partial class App : Application
         return elapsed > TimeSpan.Zero ? elapsed : TimeSpan.Zero;
     }
 
-    private static PreviousRunState BeginRunStateSession(string version, string? build)
+    private static PreviousRunState BeginRunStateSession(bool afterUpdate)
     {
         var store = new RunStateStore();
         _runStateStore = store;
-        return store.BeginSession(version, build);
+        using var loggerFactory = new SerilogLoggerFactory(Log.Logger);
+        return store.BeginSession(
+            AppInfo.Version, AppInfo.Commit, loggerFactory.CreateLogger<RunStateStore>(),
+            RunLaunchInfo.Capture(AppPaths.BaseDirectory, afterUpdate));
     }
 
     private void AttachFatalExceptionTrap()

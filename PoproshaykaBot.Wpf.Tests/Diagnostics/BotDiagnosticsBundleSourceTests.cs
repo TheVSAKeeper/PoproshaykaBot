@@ -25,12 +25,45 @@ using PoproshaykaBot.Core.Update;
 using PoproshaykaBot.Core.Users.Avatars;
 using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
+using System.IO;
 
 namespace PoproshaykaBot.Wpf.Tests.Diagnostics;
 
 [TestFixture]
 public class BotDiagnosticsBundleSourceTests
 {
+    [Test]
+    public async Task Пакет_содержит_историю_запусков_без_пути_к_профилю()
+    {
+        var profile = Directory.CreateTempSubdirectory("diagnostics-launch-history");
+        try
+        {
+            var store = new RunStateStore(Path.Combine(profile.FullName, RunStateStore.FileName));
+            var launch = RunLaunchInfo.Capture(profile.FullName, afterUpdate: true);
+            store.BeginSession("3.2.6", "2222222", launch: launch);
+            store.ClearCleanExit();
+            await using var provider = BuildProvider(withYouTubeSources: false);
+            var source = new BotDiagnosticsBundleSource(
+                provider.GetServices<ISettingsSnapshotContributor>(),
+                provider.GetRequiredService<DiagnosticsSnapshotSource>(),
+                NullLogger<BotDiagnosticsBundleSource>.Instance,
+                runStateStore: store);
+
+            var text = source.Collect().Single(entry => entry.Name == "launch-history.txt").Text;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(text, Does.Contain("версия 3.2.6 | коммит 2222222"));
+                Assert.That(text, Does.Contain($"процесс {launch.Architecture} | профиль {launch.ProfileId}"));
+                Assert.That(text, Does.Contain("запуск после обновления: да | штатное завершение"));
+                Assert.That(text, Does.Not.Contain(profile.FullName));
+            }
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
+
     [Test]
     public async Task Снимок_без_YouTube_источников_пишет_строки_отсутствия_данных()
     {

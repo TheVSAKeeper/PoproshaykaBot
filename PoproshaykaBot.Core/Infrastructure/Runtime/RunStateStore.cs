@@ -1,6 +1,7 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Infrastructure.Persistence;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Encodings.Web;
 using System.Text.Json;
 using System.Text.Json.Serialization;
@@ -10,6 +11,8 @@ namespace PoproshaykaBot.Core.Infrastructure.Runtime;
 public sealed class RunStateStore(string? filePath = null, TimeProvider? timeProvider = null)
 {
     public const string FileName = "run-state.json";
+    private const string HistoryDirectoryName = "launch-history";
+    private const int RetainedLaunches = 31;
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -25,10 +28,11 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
     private readonly Lock _sync = new();
 
     private RunStateRecord? _current;
+    private string? _historyFilePath;
 
     public string FilePath => _filePath;
 
-    public PreviousRunState BeginSession(string version, string? commit = null, ILogger? logger = null)
+    public PreviousRunState BeginSession(string version, string? commit = null, ILogger? logger = null, RunLaunchInfo? launch = null)
     {
         var previous = ReadPrevious(logger);
         var now = _timeProvider.GetUtcNow();
@@ -39,11 +43,19 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
             string.IsNullOrWhiteSpace(commit) ? null : commit.Trim(),
             RunStateStatus.Running,
             null,
-            now);
+            now,
+            launch);
 
         lock (_sync)
         {
             _current = record;
+            if (launch is not null)
+            {
+                var name = string.Create(CultureInfo.InvariantCulture, $"run-{now.UtcTicks:D19}-{Guid.NewGuid():N}.json");
+                _historyFilePath = Path.Combine(HistoryDirectory, name);
+                PersistHistoryLocked(record, logger);
+                PruneHistory(logger);
+            }
             TryPersistLocked(record, logger);
         }
 
@@ -74,15 +86,18 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
             };
 
             _current = updated;
+            PersistHistoryLocked(updated, logger);
             TryPersistLocked(updated, logger);
         }
     }
 
-    public void ClearCleanExit(ILogger? logger = null)
+    public void ClearCleanExit(ILogger? logger = null, AppExitReason reason = AppExitReason.Normal)
     {
         lock (_sync)
         {
+            RecordExitLocked(reason, logger);
             _current = null;
+            _historyFilePath = null;
 
             try
             {
@@ -95,6 +110,88 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
             {
                 logger?.LogWarning(exception, "Не удалось удалить маркер запуска {FilePath}", _filePath);
             }
+        }
+    }
+
+    public void RecordExit(AppExitReason reason, ILogger? logger = null)
+    {
+        lock (_sync)
+        {
+            RecordExitLocked(reason, logger);
+        }
+    }
+
+    public IReadOnlyList<RunStateRecord> ReadLaunchHistory(ILogger? logger = null)
+    {
+        var records = new List<RunStateRecord>();
+        foreach (var path in GetHistoryFiles(HistoryDirectory).Take(RetainedLaunches))
+        {
+            try
+            {
+                if (JsonSerializer.Deserialize<RunStateRecord>(File.ReadAllText(path), JsonOptions) is { Launch: not null } record)
+                {
+                    records.Add(record);
+                }
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                logger?.LogWarning(exception, "Не удалось прочитать запись истории запусков");
+            }
+        }
+
+        return records;
+    }
+
+    private string HistoryDirectory =>
+        Path.Combine(Path.GetDirectoryName(Path.GetFullPath(_filePath))!, HistoryDirectoryName);
+
+    private static IOrderedEnumerable<string> GetHistoryFiles(string directory) =>
+        (Directory.Exists(directory) ? Directory.EnumerateFiles(directory, "run-*.json") : [])
+        .OrderDescending(StringComparer.Ordinal);
+
+    private void PruneHistory(ILogger? logger)
+    {
+        try
+        {
+            foreach (var path in GetHistoryFiles(HistoryDirectory).Skip(RetainedLaunches))
+            {
+                var name = Path.GetFileNameWithoutExtension(path);
+                if (name.Length == 56 && name[4..23].All(char.IsAsciiDigit) &&
+                    Guid.TryParseExact(name[24..], "N", out _))
+                {
+                    File.Delete(path);
+                }
+            }
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger?.LogWarning(exception, "Не удалось удалить старые записи истории запусков");
+        }
+    }
+
+    private void RecordExitLocked(AppExitReason reason, ILogger? logger)
+    {
+        if (_current is { } current)
+        {
+            _current = current with { ExitReason = reason, UpdatedAtUtc = _timeProvider.GetUtcNow() };
+            PersistHistoryLocked(_current, logger);
+        }
+    }
+
+    private void PersistHistoryLocked(RunStateRecord record, ILogger? logger)
+    {
+        if (_historyFilePath is not { } path)
+        {
+            return;
+        }
+
+        try
+        {
+            AtomicFile.Save(path, JsonSerializer.Serialize(record, JsonOptions), keepBackup: false);
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            logger?.LogWarning(exception, "Не удалось записать историю запусков");
         }
     }
 
