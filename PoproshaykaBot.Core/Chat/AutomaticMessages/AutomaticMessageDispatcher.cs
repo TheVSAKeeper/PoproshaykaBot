@@ -77,7 +77,8 @@ public sealed class AutomaticMessageDispatcher(
             yield break;
         }
 
-        var channels = rule.Destinations.SelectMany(destination => ResolveChannels(destination, fact)).Distinct().ToArray();
+        var channels = rule.Destinations.SelectMany(destination =>
+            ResolveChannels(destination, fact, rule.Unavailable == AutomaticMessageUnavailable.WaitForChat)).Distinct().ToArray();
         var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Chat);
         foreach (var channel in channels)
         {
@@ -112,7 +113,8 @@ public sealed class AutomaticMessageDispatcher(
             && _lastProgress.TryUpdate(key, fact.ObservedAt, previous);
     }
 
-    private IEnumerable<ChannelKey> ResolveChannels(AutomaticMessageDestination destination, AutomaticMessageFact fact)
+    private IEnumerable<ChannelKey> ResolveChannels(
+        AutomaticMessageDestination destination, AutomaticMessageFact fact, bool mayWait)
     {
         switch (destination.Kind)
         {
@@ -133,7 +135,7 @@ public sealed class AutomaticMessageDispatcher(
 
                 break;
             case AutomaticMessageDestinationKind.ConnectedChats:
-                foreach (var platform in platforms.GetConnected())
+                foreach (var platform in mayWait ? platforms.All.Where(platform => platform.IsEnabled) : platforms.GetConnected())
                 {
                     if (GetSelectedChannel(platform.Id) is { } connectedChannel)
                     {

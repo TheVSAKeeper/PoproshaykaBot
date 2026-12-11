@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
@@ -59,6 +60,7 @@ public sealed class StreamSessionStatisticsHandler :
     private CancellationTokenSource? _samplingCts;
     private Task? _samplingTask;
     private bool _disposed;
+    private readonly AutomaticMessageDispatcher? _automaticMessages;
 
     public StreamSessionStatisticsHandler(
         IBroadcastMessenger messenger,
@@ -69,7 +71,8 @@ public sealed class StreamSessionStatisticsHandler :
         TimeProvider timeProvider,
         IEventBus eventBus,
         ActiveBroadcastStore activeBroadcastStore,
-        ILogger<StreamSessionStatisticsHandler> logger)
+        ILogger<StreamSessionStatisticsHandler> logger,
+        AutomaticMessageDispatcher? automaticMessages = null)
     {
         _messenger = messenger;
         _broadcastState = broadcastState;
@@ -80,6 +83,7 @@ public sealed class StreamSessionStatisticsHandler :
         _eventBus = eventBus;
         _activeBroadcastStore = activeBroadcastStore;
         _logger = logger;
+        _automaticMessages = automaticMessages;
 
         _subscriptions =
         [
@@ -353,7 +357,7 @@ public sealed class StreamSessionStatisticsHandler :
 
         if (!@event.IsCatchUp)
         {
-            SendEndStatsMessage(record, @event.LastChannel);
+            SendEndStatsMessage(record, @event, cancellationToken);
         }
     }
 
@@ -1315,29 +1319,41 @@ public sealed class StreamSessionStatisticsHandler :
         return true;
     }
 
-    private void SendEndStatsMessage(BroadcastRecord record, string fallbackChannel)
+    private void SendEndStatsMessage(BroadcastRecord record, BroadcastEnded ended, CancellationToken cancellationToken)
     {
         var settings = _settingsManager.Current.Twitch.AutoBroadcast;
 
-        if (!settings.StreamStatusNotificationsEnabled
-            || string.IsNullOrWhiteSpace(settings.StreamEndStatsMessage))
+        if (_automaticMessages is null && (!settings.StreamStatusNotificationsEnabled
+            || string.IsNullOrWhiteSpace(settings.StreamEndStatsMessage)))
         {
             return;
         }
 
-        var channel = string.IsNullOrEmpty(record.Channel) ? fallbackChannel : record.Channel;
+        var channel = string.IsNullOrEmpty(record.Channel) ? ended.LastChannel : record.Channel;
         var duration = record.Duration;
 
-        var message = MessageTemplate.For(settings.StreamEndStatsMessage)
-            .With("duration", FormattingUtils.FormatTimeSpan(duration))
-            .With("messages", FormattingUtils.FormatNumber(record.MessageCount))
-            .With("chatters", FormattingUtils.FormatNumber(record.ChatterCount))
-            .With("peakViewers", FormattingUtils.FormatNumber(record.PeakViewers))
-            .With("avgViewers", FormattingUtils.FormatNumber(record.AverageViewers))
-            .With("title", record.Title ?? MissingValuePlaceholder)
-            .With("game", record.Game ?? MissingValuePlaceholder)
-            .With("channel", channel)
-            .Render();
+        var values = new Dictionary<string, string>(StringComparer.Ordinal)
+        {
+            ["duration"] = FormattingUtils.FormatTimeSpan(duration),
+            ["messages"] = FormattingUtils.FormatNumber(record.MessageCount),
+            ["chatters"] = FormattingUtils.FormatNumber(record.ChatterCount),
+            ["peakViewers"] = FormattingUtils.FormatNumber(record.PeakViewers),
+            ["avgViewers"] = FormattingUtils.FormatNumber(record.AverageViewers),
+            ["title"] = record.Title ?? MissingValuePlaceholder,
+            ["game"] = record.Game ?? MissingValuePlaceholder,
+            ["channel"] = channel,
+        };
+
+        if (_automaticMessages is { } dispatcher)
+        {
+            var source = ChannelKey.FromId(ended.LastPlatform, ended.ChannelId) ?? dispatcher.GetSelectedChannel(ended.LastPlatform);
+            var dispatch = dispatcher.DispatchAsync(new(AutomaticMessageTrigger.StreamStatisticsReady, ended.EndedAt,
+                dispatcher.GetActiveProfile(), source, TemplateValues: values), cancellationToken);
+            _eventBus.ContinueAfterPublish(() => dispatch);
+            return;
+        }
+
+        var message = MessageTemplate.For(settings.StreamEndStatsMessage).WithValues(values).Render();
 
         _logger.LogInformation(
             "Отправка итоговой статистики эфира {BroadcastId}: длительность {Duration}, сообщений {Messages}, чаттеров {Chatters}, пик {Peak}, средний {Avg}",

@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
+using PoproshaykaBot.Core.Chat.AutomaticMessages;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Chat;
@@ -38,6 +39,8 @@ public sealed class StreamStatusBroadcastHandler :
     private readonly IDisposable _chatAvailabilitySubscription;
     private readonly Lock _stateLock = new();
     private readonly Lock _schedulerLock = new();
+    private readonly IEventBus _eventBus;
+    private readonly AutomaticMessageDispatcher? _automaticMessages;
 
     private readonly HashSet<StreamingPlatform> _connectedPlatforms = [];
     private readonly HashSet<StreamingPlatform> _pendingStartNotifications = [];
@@ -57,7 +60,8 @@ public sealed class StreamStatusBroadcastHandler :
         SettingsManager settingsManager,
         IEventBus eventBus,
         ILogger<StreamStatusBroadcastHandler> logger,
-        IChatPlatformRegistry? platformRegistry = null)
+        IChatPlatformRegistry? platformRegistry = null,
+        AutomaticMessageDispatcher? automaticMessages = null)
     {
         _scheduler = scheduler;
         _messenger = messenger;
@@ -67,6 +71,8 @@ public sealed class StreamStatusBroadcastHandler :
         _targetChannelProvider = targetChannelProvider;
         _settingsManager = settingsManager;
         _logger = logger;
+        _eventBus = eventBus;
+        _automaticMessages = automaticMessages;
 
         _startedSubscription = eventBus.Subscribe<BroadcastStarted>(this);
         _joinedSubscription = eventBus.Subscribe<BroadcastPlatformJoined>(this);
@@ -236,7 +242,7 @@ public sealed class StreamStatusBroadcastHandler :
             _retryRequestedDuringSend.Clear();
             _platformChannels[@event.FirstPlatform] = @event.Channel;
 
-            if (!@event.IsCatchUp)
+            if (!@event.IsCatchUp && _automaticMessages is null)
             {
                 var knownPlatforms = _platformRegistry is not null
                     ? _platformRegistry.All.Select(static p => p.Id)
@@ -282,6 +288,15 @@ public sealed class StreamStatusBroadcastHandler :
         if (checkScheduler)
         {
             StartSchedulerIfStillEligible(targets, generation);
+        }
+
+        if (!@event.IsCatchUp && _automaticMessages is { } dispatcher)
+        {
+            var source = ChannelKey.FromId(@event.FirstPlatform, @event.ChannelId)
+                ?? dispatcher.GetSelectedChannel(@event.FirstPlatform);
+            var dispatch = dispatcher.DispatchAsync(new(AutomaticMessageTrigger.StreamStarted, @event.StartedAt,
+                dispatcher.GetActiveProfile(), source, SourceStreamId: @event.Stream?.Id), cancellationToken);
+            _eventBus.ContinueAfterPublish(() => dispatch);
         }
 
         return Task.CompletedTask;
@@ -336,7 +351,15 @@ public sealed class StreamStatusBroadcastHandler :
             }
         }
 
-        if (connectedTargets.Count > 0
+        if (!@event.IsCatchUp && _automaticMessages is { } dispatcher)
+        {
+            var source = ChannelKey.FromId(@event.LastPlatform, @event.ChannelId)
+                ?? dispatcher.GetSelectedChannel(@event.LastPlatform);
+            var dispatch = dispatcher.DispatchAsync(new(AutomaticMessageTrigger.StreamEnded, @event.EndedAt,
+                dispatcher.GetActiveProfile(), source), cancellationToken);
+            _eventBus.ContinueAfterPublish(() => dispatch);
+        }
+        else if (connectedTargets.Count > 0
             && !@event.IsCatchUp
             && settings.StreamStatusNotificationsEnabled
             && !string.IsNullOrEmpty(settings.StreamStopMessage))
