@@ -322,7 +322,7 @@ public class YouTubeStage7PipelineIntegrationTests
         await using var overlay = new SseService(_settingsManager, _obsChatStore, NullLogger<SseService>.Instance, new(), new(), new());
         var dispatcher = new AutomaticMessageDispatcher(rules, _registry, new PlatformChannelRegistry(), _channelCatalog, targetsProvider,
             new BroadcastProfilesStore(filePath: Path.Combine(_directory, "profiles.json")),
-            _streamMonitor, _eventBus, overlay, _clock, NullLogger<AutomaticMessageDispatcher>.Instance);
+            _eventBus, overlay, _clock, NullLogger<AutomaticMessageDispatcher>.Instance, _streamMonitor);
         using var greetingHandler = new AutomaticMessageLifecycle(dispatcher, _eventBus);
         using var farewellHandler = new FarewellMessageHandler(_registry, _audienceTracker, _broadcastMessenger, _settingsManager, _eventBus, NullLogger<FarewellMessageHandler>.Instance);
 

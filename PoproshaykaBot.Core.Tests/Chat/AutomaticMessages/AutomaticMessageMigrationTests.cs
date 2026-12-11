@@ -132,6 +132,27 @@ public sealed class AutomaticMessageMigrationTests
     }
 
     [Test]
+    public void ReopeningStorePreservesExplicitChannelAndSourceChannelConditions()
+    {
+        var channel = new ChannelKey(StreamingPlatform.YouTube, "UC-education");
+        var rule = new AutomaticMessageRule
+        {
+            Trigger = AutomaticMessageTrigger.ObsOutputStopped,
+            ObsOutputName = "Образовательный эфир",
+            Conditions = new() { SourceChannels = [channel] },
+            Destinations = [new(AutomaticMessageDestinationKind.Channel, channel)],
+        };
+        Open().Mutate(settings => settings.Rules.Add(rule));
+
+        var reloaded = Open().Load().Rules.Single(item => item.Id == rule.Id);
+        Assert.Multiple(() =>
+        {
+            Assert.That(reloaded.Conditions.SourceChannels, Is.EqualTo(new[] { channel }));
+            Assert.That(reloaded.Destinations.Single().Channel, Is.EqualTo(channel));
+        });
+    }
+
+    [Test]
     public async Task ByeCommandUsesOnlyTheDesignatedFarewellAfterReorderDisableAndDelete()
     {
         _settings.Mutate(data =>

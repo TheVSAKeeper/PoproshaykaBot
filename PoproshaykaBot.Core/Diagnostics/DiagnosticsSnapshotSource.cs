@@ -55,13 +55,8 @@ public sealed class DiagnosticsSnapshotSource(
             .OfType<EventSubStatus>()
             .ToArray();
 
-        var jobs = new[]
-            {
-                Read(nameof(ScheduledJob.Broadcast), CaptureBroadcastJob),
-                Read(nameof(ScheduledJob.StatisticsAutoSave), CaptureAutoSaveJob),
-            }
-            .OfType<ScheduledJobStatus>()
-            .ToArray();
+        var jobs = (Read(nameof(ScheduledJob.Broadcast), broadcastScheduler.CaptureTimerJobs) ?? []).ToList();
+        if (Read(nameof(ScheduledJob.StatisticsAutoSave), CaptureAutoSaveJob) is { } autosave) jobs.Add(autosave);
 
         return new(DateTimeOffset.UtcNow,
             memoryUsageSink.Last,
@@ -190,21 +185,6 @@ public sealed class DiagnosticsSnapshotSource(
             chatSender.SentCount,
             chatSender.FailedCount,
             chatSender.LastSentAt);
-    }
-
-    private ScheduledJobStatus CaptureBroadcastJob()
-    {
-        var nextRunAt = broadcastScheduler.NextBroadcastTime is { } next
-            ? new DateTimeOffset(DateTime.SpecifyKind(next, DateTimeKind.Local))
-            : (DateTimeOffset?)null;
-
-        return new(ScheduledJob.Broadcast,
-            broadcastScheduler.Interval,
-            nextRunAt,
-            broadcastScheduler.LastBroadcastAt,
-            broadcastScheduler.LastError,
-            broadcastScheduler.IsActive,
-            broadcastScheduler.SentMessagesCount);
     }
 
     private ScheduledJobStatus CaptureAutoSaveJob()

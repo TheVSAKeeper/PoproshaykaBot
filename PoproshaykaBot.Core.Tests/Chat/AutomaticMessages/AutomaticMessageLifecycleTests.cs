@@ -52,7 +52,7 @@ public sealed class AutomaticMessageLifecycleTests
             NullLogger<SseService>.Instance, new SseChannelOptions(), new SseClientRegistry(), new SseDropMetrics());
         var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([platform]), new PlatformChannelRegistry(),
             catalog, new DefaultBroadcastPlatformTargetsProvider(), new BroadcastProfilesStore(filePath: directory.PathFor("profiles.json")),
-            youtube, events, overlay, TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance);
+            events, overlay, TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance, youtube);
         using var lifecycle = new AutomaticMessageLifecycle(dispatcher, events);
 
         await events.PublishAsync(new BotJoinedChannel(channel.Platform, "Образование"));
@@ -70,6 +70,70 @@ public sealed class AutomaticMessageLifecycleTests
             app.Current.ChatMessages.Connection, ChatSendCategory.Greeting, Arg.Any<CommandResponseMark>());
         messenger.DidNotReceive().SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.ChatId == "chat-b"),
             Arg.Any<string>(), Arg.Any<ChatSendCategory>(), Arg.Any<CommandResponseMark>());
+    }
+
+    [Test]
+    public async Task TimerDiagnosticsKeepEachConfiguredIntervalAndDeliveryAfterStopping()
+    {
+        using var directory = new TestProfile();
+        var channel = new ChannelKey(StreamingPlatform.Twitch, "twitch");
+        var events = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var catalog = new ChannelCatalogStore(filePath: directory.PathFor("channels.json"));
+        var app = new SettingsManager(NullLogger<SettingsManager>.Instance, directory.PathFor("settings.json"));
+        var rules = new AutomaticMessageStore(app, new PollsStore(filePath: directory.PathFor("polls.json")),
+            filePath: directory.PathFor("automatic-messages.json"));
+        AutomaticMessageRule Timer(string name, int seconds) => new()
+        {
+            Trigger = AutomaticMessageTrigger.Timer, Name = name, Text = name + " {counter}",
+            IntervalSeconds = seconds, Destinations = [new(AutomaticMessageDestinationKind.Channel, channel)],
+        };
+        var first = Timer("Первая", 180);
+        var second = Timer("Вторая", 420);
+        rules.Mutate(data =>
+        {
+            data.Rules.Clear();
+            data.Rules.AddRange([first, second]);
+        });
+        var platform = Substitute.For<IChatPlatform>();
+        platform.Id.Returns(channel.Platform);
+        platform.IsEnabled.Returns(true);
+        platform.IsConnected.Returns(true);
+        var messenger = Substitute.For<IPlatformMessenger>();
+        platform.Messenger.Returns(messenger);
+        messenger.SendTrackedTo(Arg.Any<ChatOrigin>(), "Вторая 1", ChatSendCategory.ScheduledBroadcast, Arg.Any<CommandResponseMark>())
+            .Returns(new TrackedChatSend(ChatEnqueueResult.Queued, Task.FromResult(
+                new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent))));
+        await using var overlay = new SseService(app, new ObsChatStore(events, filePath: directory.PathFor("overlay.json")),
+            NullLogger<SseService>.Instance, new SseChannelOptions(), new SseClientRegistry(), new SseDropMetrics());
+        var registry = new ChatPlatformRegistry([platform]);
+        var profiles = new BroadcastProfilesStore(filePath: directory.PathFor("profiles.json"));
+        var targets = new DefaultBroadcastPlatformTargetsProvider();
+        var dispatcher = new AutomaticMessageDispatcher(rules, registry, new PlatformChannelRegistry(), catalog, targets, profiles,
+            events, overlay, TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance);
+        await using var scheduler = new BroadcastScheduler(new BroadcastMessenger(registry, NullLogger<BroadcastMessenger>.Instance),
+            targets, app, events, TimeProvider.System, NullLogger<BroadcastScheduler>.Instance, profiles, rules, dispatcher, registry);
+        scheduler.Start("twitch");
+        var firstNext = scheduler.GetNextBroadcastTime(first.Id);
+        rules.Mutate(data => data.Rules[1] = second with { IntervalSeconds = 600 });
+        scheduler.RefreshSchedule();
+        Assert.That(scheduler.GetNextBroadcastTime(first.Id), Is.EqualTo(firstNext));
+        await scheduler.ManualSendAsync(second.Id);
+        scheduler.Stop();
+
+        var diagnostics = scheduler.CaptureTimerJobs();
+        Assert.Multiple(() =>
+        {
+            Assert.That(diagnostics.Select(row => (row.RuleId, row.Interval, row.IsActive)), Is.EqualTo(new[]
+            {
+                ((Guid?)first.Id, (TimeSpan?)TimeSpan.FromMinutes(3), (bool?)false),
+                ((Guid?)second.Id, (TimeSpan?)TimeSpan.FromMinutes(10), (bool?)false),
+            }));
+            Assert.That(diagnostics[0].Delivery, Is.Null);
+            Assert.That(diagnostics[1].Delivery, Does.Contain("Площадка приняла сообщение"));
+            Assert.That(diagnostics.Select(row => row.NextRunAt), Is.All.Null);
+        });
+        messenger.Received(1).SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel == channel), "Вторая 1",
+            ChatSendCategory.ScheduledBroadcast, Arg.Any<CommandResponseMark>());
     }
 
     private sealed class TestProfile : IDisposable

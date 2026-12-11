@@ -29,12 +29,16 @@ public sealed class ObsOutputChannelBinderTests
     private ChannelCatalogStore _catalogStore = null!;
     private FakeObsClient _obsClient = null!;
 
-    [TestCase(true, true, "Образование", 1)]
-    [TestCase(false, true, "Образование", 0)]
-    [TestCase(true, false, "Образование", 0)]
-    [TestCase(true, true, "Другой выход", 0)]
+    [TestCase(true, true, "Образование", 1, ChatDeliveryStatus.Sent, AutomaticMessageOutcome.Accepted)]
+    [TestCase(true, true, "Образование", 1, ChatDeliveryStatus.ChatUnavailable, AutomaticMessageOutcome.Skipped)]
+    [TestCase(true, true, "Образование", 1, ChatDeliveryStatus.Rejected, AutomaticMessageOutcome.Rejected)]
+    [TestCase(true, true, "Образование", 1, ChatDeliveryStatus.Unconfirmed, AutomaticMessageOutcome.Unknown)]
+    [TestCase(false, true, "Образование", 0, ChatDeliveryStatus.Sent, AutomaticMessageOutcome.Accepted)]
+    [TestCase(true, false, "Образование", 0, ChatDeliveryStatus.Sent, AutomaticMessageOutcome.Accepted)]
+    [TestCase(true, true, "Другой выход", 0, ChatDeliveryStatus.Sent, AutomaticMessageOutcome.Accepted)]
     public async Task ConfirmedStop_UsesTheBoundEducationChat(
-        bool primaryActive, bool sameConnection, string outputName, int expected)
+        bool primaryActive, bool sameConnection, string outputName, int expected,
+        ChatDeliveryStatus status, AutomaticMessageOutcome expectedOutcome)
     {
         var ct = CancellationToken.None;
         var education = new ChannelKey(StreamingPlatform.YouTube, "education");
@@ -62,7 +66,7 @@ public sealed class ObsOutputChannelBinderTests
             ObsOutputName = "Образование",
             Text = message,
             Conditions = new() { RequirePrimaryTwitchOutput = true },
-            Destinations = [new(AutomaticMessageDestinationKind.SourceChat)],
+            Destinations = [new(AutomaticMessageDestinationKind.SourceChat), new(AutomaticMessageDestinationKind.Channel, education)],
         }));
 
         var youtube = Substitute.For<IYouTubeActiveBroadcastSource>();
@@ -75,15 +79,15 @@ public sealed class ObsOutputChannelBinderTests
         platform.Messenger.Returns(messenger);
         messenger.SendTrackedTo(Arg.Any<ChatOrigin>(), message, ChatSendCategory.EventNotification, Arg.Any<CommandResponseMark>())
             .Returns(new TrackedChatSend(ChatEnqueueResult.Queued, Task.FromResult(
-                new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent))));
+                new ChatAccountSendResult(ChatEnqueueResult.Queued, status))));
         var profiles = new BroadcastProfilesStore(filePath: Path.Combine(_tempDir, "profiles.json"));
         var options = new SseChannelOptions();
         await using var overlay = new SseService(app,
             new ObsChatStore(_eventBus, filePath: Path.Combine(_tempDir, "overlay.json")),
             NullLogger<SseService>.Instance, options, new SseClientRegistry(), new SseDropMetrics());
         var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([platform]), new PlatformChannelRegistry(),
-            _catalogStore, new DefaultBroadcastPlatformTargetsProvider(), profiles, youtube, _eventBus, overlay,
-            TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance);
+            _catalogStore, new DefaultBroadcastPlatformTargetsProvider(), profiles, _eventBus, overlay,
+            TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance, youtube);
         var delivered = new TaskCompletionSource<AutomaticMessageDelivered>(TaskCreationOptions.RunContinuationsAsynchronously);
         using var sub = _eventBus.Subscribe<AutomaticMessageDelivered>(outcome => delivered.TrySetResult(outcome));
         using var binder = new ObsOutputChannelBinder(_obsClient, _obsStore, _catalogStore, NullLogger<ObsOutputChannelBinder>.Instance,
@@ -107,7 +111,7 @@ public sealed class ObsOutputChannelBinderTests
         if (expected > 0)
         {
             var outcome = await delivered.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
-            Assert.That((outcome.Channel, outcome.Outcome), Is.EqualTo(((ChannelKey?)education, AutomaticMessageOutcome.Accepted)));
+            Assert.That((outcome.Channel, outcome.Outcome), Is.EqualTo(((ChannelKey?)education, expectedOutcome)));
         }
 
         messenger.Received(expected).SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel == education && origin.ChatId == "chat-a"),

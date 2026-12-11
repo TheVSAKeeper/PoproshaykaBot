@@ -441,7 +441,7 @@ public sealed class BroadcastMessengerRoutingTests
             NullLogger<SseService>.Instance, new(), new(), new());
         var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([twitch, youtube]), new PlatformChannelRegistry(),
             channels, new DefaultBroadcastPlatformTargetsProvider(), new BroadcastProfilesStore(filePath: Path.Combine(_root, "profiles.json")),
-            activeBroadcast, bus, overlay, TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance);
+            bus, overlay, TimeProvider.System, NullLogger<AutomaticMessageDispatcher>.Instance, activeBroadcast);
         using var greeting = new AutomaticMessageLifecycle(dispatcher, bus);
         using var moderation = new ModerationChatNotificationHandler(messenger, settingsManager, bus);
 

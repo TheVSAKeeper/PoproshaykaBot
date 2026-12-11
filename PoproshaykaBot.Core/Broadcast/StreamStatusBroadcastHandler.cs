@@ -343,7 +343,7 @@ public sealed class StreamStatusBroadcastHandler :
 
         lock (_schedulerLock)
         {
-            if (settings.AutoBroadcastEnabled && _scheduler.IsActive)
+            if (AutomaticStartEnabled && _scheduler.IsActive)
             {
                 _logger.LogInformation("Остановка планировщика автоматической рассылки для эфира {BroadcastId}", @event.BroadcastId);
                 _scheduler.Stop();
@@ -448,15 +448,16 @@ public sealed class StreamStatusBroadcastHandler :
 
     private void StartSchedulerIfEnabled(string channel)
     {
-        var settings = _settingsManager.Current.Twitch.AutoBroadcast;
-
-        if (settings.AutoBroadcastEnabled && !_scheduler.IsActive)
+        if (AutomaticStartEnabled && !_scheduler.IsActive)
         {
             _logger.LogInformation("Запуск планировщика автоматической рассылки для канала {Channel}", channel);
             _scheduler.Start(channel);
             _logger.LogInformation("🔴 Стрим онлайн. Автоматически запускаю рассылку.");
         }
     }
+
+    private bool AutomaticStartEnabled => _scheduler is BroadcastScheduler scheduler
+        ? scheduler.AutomaticStartEnabled : _settingsManager.Current.Twitch.AutoBroadcast.AutoBroadcastEnabled;
 
     private void SendStartNotification(string channel, Dictionary<StreamingPlatform, long> sendIds, long generation, CommandResponseMark? startMark)
     {

@@ -16,7 +16,7 @@ public static class AutomaticMessageSelector
             }
 
             var matches = MatchesTrigger(rule, fact)
-                && (rule.Otherwise || MatchesConditions(rule.Conditions, fact));
+                && (rule.Otherwise ? rule.AlternativeBlockId is not null : MatchesConditions(rule.Conditions, fact));
 
             if (matches && (rule.AlternativeBlockId is not { } block || selectedBlocks.Add(block)))
             {

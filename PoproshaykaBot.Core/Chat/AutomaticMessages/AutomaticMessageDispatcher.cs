@@ -19,11 +19,11 @@ public sealed class AutomaticMessageDispatcher(
     ChannelCatalogStore catalog,
     IBroadcastPlatformTargetsProvider profileTargets,
     BroadcastProfilesStore profiles,
-    IYouTubeActiveBroadcastSource youtube,
     IEventBus events,
     SseService overlay,
     TimeProvider clock,
-    ILogger<AutomaticMessageDispatcher> logger)
+    ILogger<AutomaticMessageDispatcher> logger,
+    IYouTubeActiveBroadcastSource? youtube = null)
 {
     private readonly ConcurrentDictionary<Guid, PendingSend> _waiting = new();
     private readonly ConcurrentDictionary<(Guid Rule, string Subject), DateTimeOffset> _lastProgress = new();
@@ -43,6 +43,16 @@ public sealed class AutomaticMessageDispatcher(
         AutomaticMessageFact fact, Func<AutomaticMessageRule, string, bool>? composeLegacySourceReply,
         CancellationToken cancellationToken)
     {
+        await DispatchAsync(fact, composeLegacySourceReply, null, cancellationToken).ConfigureAwait(false);
+    }
+
+    internal Task DispatchTimerAsync(AutomaticMessageFact fact, TimerDispatch timer) =>
+        DispatchAsync(fact, null, timer, CancellationToken.None);
+
+    private async Task DispatchAsync(
+        AutomaticMessageFact fact, Func<AutomaticMessageRule, string, bool>? composeLegacySourceReply,
+        TimerDispatch? timer, CancellationToken cancellationToken)
+    {
         cancellationToken.ThrowIfCancellationRequested();
         if (fact.SubjectId is { } subject && fact.Trigger is AutomaticMessageTrigger.PollEnded
             or AutomaticMessageTrigger.PollTerminated or AutomaticMessageTrigger.PollArchived)
@@ -54,12 +64,13 @@ public sealed class AutomaticMessageDispatcher(
         }
 
         var rules = AutomaticMessageSelector.Select(store.Load().Rules, fact);
-        var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact, composeLegacySourceReply)).ToArray();
+        var deliveries = rules.SelectMany(rule => DispatchRule(rule, fact, composeLegacySourceReply, timer)).ToArray();
         await Task.WhenAll(deliveries).ConfigureAwait(false);
     }
 
     private IEnumerable<Task> DispatchRule(
-        AutomaticMessageRule rule, AutomaticMessageFact fact, Func<AutomaticMessageRule, string, bool>? composeLegacySourceReply)
+        AutomaticMessageRule rule, AutomaticMessageFact fact,
+        Func<AutomaticMessageRule, string, bool>? composeLegacySourceReply, TimerDispatch? timer)
     {
         var evt = AutomaticMessageCatalog.Find(rule.Trigger);
         if (evt is null || !CanDispatchProgress(rule, fact))
@@ -67,7 +78,9 @@ public sealed class AutomaticMessageDispatcher(
             yield break;
         }
 
-        var text = MessageTemplate.For(rule.Text).WithValues(fact.TemplateValues).Render();
+        string Render(StreamingPlatform? platform) => MessageTemplate.For(rule.Text)
+            .WithValues(timer?.Values(platform) ?? fact.TemplateValues).Render();
+        var text = Render(null);
         if (rule.PreserveLegacyChatComposition && composeLegacySourceReply is not null
             && rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.SourceChat)
             && rule.Destinations.All(destination => destination.Kind is AutomaticMessageDestinationKind.SourceChat or AutomaticMessageDestinationKind.Overlay)
@@ -84,14 +97,15 @@ public sealed class AutomaticMessageDispatcher(
         {
             var streamId = GetStreamId(channel, fact);
             var origin = ResolveOrigin(channel, fact, streamId);
-            yield return SendAsync(new(rule, fact, channel, streamId, text, evt.SendCategory, mark), origin,
+            yield return SendAsync(new(rule, fact, channel, streamId, timer is null ? text : Render(channel.Platform),
+                    evt.SendCategory, mark, timer?.ChatResult), origin,
                 mayWait: rule.Unavailable == AutomaticMessageUnavailable.WaitForChat);
         }
 
         if (rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.Overlay)
             && (!string.IsNullOrWhiteSpace(text) || OverlayImageStore.IsId(rule.ImageId)))
         {
-            yield return PublishOverlayAsync(rule, fact, text);
+            yield return PublishOverlayAsync(rule, fact, text, timer);
         }
     }
 
@@ -159,7 +173,7 @@ public sealed class AutomaticMessageDispatcher(
 
         if (channel.Platform == StreamingPlatform.YouTube)
         {
-            var broadcast = youtube.GetActiveBroadcast(channel);
+            var broadcast = youtube?.GetActiveBroadcast(channel);
             return string.Equals(broadcast?.ChannelId, channel.ChannelId, StringComparison.Ordinal) ? broadcast?.VideoId : null;
         }
 
@@ -224,7 +238,7 @@ public sealed class AutomaticMessageDispatcher(
 
         if (channel.Platform == StreamingPlatform.YouTube)
         {
-            var broadcast = youtube.GetActiveBroadcast(channel);
+            var broadcast = youtube?.GetActiveBroadcast(channel);
             return !string.IsNullOrWhiteSpace(broadcast?.LiveChatId)
                 && string.Equals(broadcast.ChannelId, channel.ChannelId, StringComparison.Ordinal)
                 && (streamId is null || string.Equals(streamId, broadcast.VideoId, StringComparison.Ordinal))
@@ -232,7 +246,9 @@ public sealed class AutomaticMessageDispatcher(
                 : null;
         }
 
-        return bindings.GetBinding(channel.Platform) is { } binding && binding.Key == channel
+        return channel.Platform == StreamingPlatform.Twitch
+            ? new(channel, channel.ChannelId)
+            : bindings.GetBinding(channel.Platform) is { } binding && binding.Key == channel
             ? new(channel, binding.Key.ChannelId)
             : null;
     }
@@ -248,6 +264,11 @@ public sealed class AutomaticMessageDispatcher(
                 var send = origin is not null && (platform.IsConnected || item.Fact.Trigger == AutomaticMessageTrigger.ObsOutputStopped)
                     ? platform.Messenger.SendTrackedTo(origin, item.Text, item.Category, item.Mark)
                     : new(ChatEnqueueResult.NotConnected);
+
+                if (send.Delivery is not null)
+                {
+                    item.Result?.Invoke(item.Channel, new(send.EnqueueResult), true);
+                }
 
                 if (mayWait && send.EnqueueResult == ChatEnqueueResult.NotConnected && send.Delivery is null
                     && !string.IsNullOrWhiteSpace(item.StreamId)
@@ -267,14 +288,15 @@ public sealed class AutomaticMessageDispatcher(
         }
 
         var (outcome, detail) = Describe(result);
+        item.Result?.Invoke(item.Channel, result, false);
         await ReportAsync(item.Rule, item.Fact, item.Channel, label, outcome, detail).ConfigureAwait(false);
     }
 
-    private Task PublishOverlayAsync(AutomaticMessageRule rule, AutomaticMessageFact fact, string text)
+    private Task PublishOverlayAsync(AutomaticMessageRule rule, AutomaticMessageFact fact, string text, TimerDispatch? timer)
     {
         var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Overlay).WithImage(rule.ImageId);
         var platform = fact.SourceChannel?.Platform ?? StreamingPlatform.Twitch;
-        overlay.AddChatMessage(new ChatMessageData
+        var accepted = overlay.TryAddChatMessage(new ChatMessageData
         {
             Platform = platform,
             Channel = fact.SourceChannel?.ChannelId ?? string.Empty,
@@ -287,7 +309,10 @@ public sealed class AutomaticMessageDispatcher(
             CommandResponse = mark,
             IsBot = true,
         });
-        return ReportAsync(rule, fact, null, "Оверлей OBS", AutomaticMessageOutcome.Accepted, "Передано в оверлей");
+        timer?.OverlayResult(accepted);
+        return ReportAsync(rule, fact, null, "Оверлей OBS",
+            accepted ? AutomaticMessageOutcome.Accepted : AutomaticMessageOutcome.Rejected,
+            accepted ? "Передано в очередь оверлея" : "Очередь оверлея недоступна");
     }
 
     private Task ReportAsync(
@@ -299,7 +324,7 @@ public sealed class AutomaticMessageDispatcher(
         return events.PublishAsync(new AutomaticMessageDelivered(rule.Id, rule.Name, fact.Trigger, fact.ObservedAt, channel, destination, outcome, detail));
     }
 
-    private static (AutomaticMessageOutcome Outcome, string Detail) Describe(ChatAccountSendResult result) =>
+    internal static (AutomaticMessageOutcome Outcome, string Detail) Describe(ChatAccountSendResult result) =>
         result.DeliveryStatus switch
         {
             ChatDeliveryStatus.Sent => (AutomaticMessageOutcome.Accepted, "Площадка приняла сообщение"),
@@ -316,5 +341,11 @@ public sealed class AutomaticMessageDispatcher(
 
     private sealed record PendingSend(
         AutomaticMessageRule Rule, AutomaticMessageFact Fact, ChannelKey Channel, string? StreamId,
-        string Text, ChatSendCategory Category, CommandResponseMark Mark);
+        string Text, ChatSendCategory Category, CommandResponseMark Mark,
+        Action<ChannelKey, ChatAccountSendResult, bool>? Result);
+
+    internal sealed record TimerDispatch(
+        Func<StreamingPlatform?, IReadOnlyDictionary<string, string>> Values,
+        Action<ChannelKey, ChatAccountSendResult, bool> ChatResult,
+        Action<bool> OverlayResult);
 }

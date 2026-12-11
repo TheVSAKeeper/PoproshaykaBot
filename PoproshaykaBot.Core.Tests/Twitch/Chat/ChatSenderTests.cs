@@ -2,6 +2,8 @@
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Chat.Commands;
 using PoproshaykaBot.Core.Platforms;
+using PoproshaykaBot.Core.Platforms.Auth;
+using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Tests.Debugging;
 using PoproshaykaBot.Core.Tests.Polls;
 using PoproshaykaBot.Core.Tests.Server;
@@ -50,6 +52,65 @@ public class ChatSenderTests
     private RecordingLogger<ChatSender> _logger = null!;
     private ChatSender _sender = null!;
     private ChatDeliveryMetrics _deliveryMetrics = null!;
+
+    [TestCase(true, ChatDeliveryStatus.Sent)]
+    [TestCase(false, ChatDeliveryStatus.AuthorizationRequired)]
+    public async Task TrackedSend_UsesExplicitChannelAndRecordsDelivery(bool keepAuthorization, ChatDeliveryStatus expected)
+    {
+        var directory = Directory.CreateTempSubdirectory("twitch-addressed-send");
+        try
+        {
+            var channels = new PlatformChannelRegistry();
+            channels.SetBinding(new(TestChannel, "selected-channel", "default", "default", 1));
+            var explicitChannel = new ChannelKey(StreamingPlatform.Twitch, "3");
+            var catalog = new ChannelCatalogStore(filePath: Path.Combine(directory.FullName, "channels.json"));
+            catalog.Mutate(data => data.Channels.Add(new()
+            {
+                Platform = explicitChannel.Platform,
+                ChannelId = explicitChannel.ChannelId,
+                IsConfigured = true,
+                BotAccountId = "4",
+                BotVerifiedSubjectId = "4",
+                BotContextId = "other-bot",
+            }));
+            var accounts = new AccountsStore(filePath: Path.Combine(directory.FullName, "accounts.json"));
+            accounts.UpsertContext(PlatformAuthRole.Bot, "other-bot", "Bot", new()
+            {
+                UserId = "4",
+                RefreshToken = "fixture-token",
+                StoredScopes = [.. TwitchScopes.BotRequired],
+            });
+            var authorization = new TwitchChannelAuthorization(accounts, catalog, channels, _targetChannel);
+            var sender = new ChatSender(_helix, _broadcasterIdProvider, _botUserIdProvider, _targetChannel, _tracker, _logger,
+                channelRegistry: channels, authorization: authorization, deliveryMetrics: _deliveryMetrics);
+            _helix.SendChatMessageAsync("3", "4", "invitation", null, Arg.Any<CancellationToken>()).Returns("sent-id");
+
+            var skipped = sender.EnqueueTracked("invitation", origin: new(new(StreamingPlatform.Twitch, "5"), "5"));
+            var receipt = sender.EnqueueTracked("invitation", origin: new(explicitChannel, "3"));
+            if (!keepAuthorization)
+            {
+                catalog.Mutate(data => data.Channels.Clear());
+            }
+
+            var progress = new Progress<string>();
+            await sender.StartAsync(progress, CancellationToken.None);
+            await sender.StopAsync(progress, CancellationToken.None);
+
+            Assert.That(skipped.EnqueueResult, Is.EqualTo(ChatEnqueueResult.NotConnected));
+            Assert.That(receipt.EnqueueResult, Is.EqualTo(ChatEnqueueResult.Queued));
+            var delivery = await receipt.Delivery!.WaitAsync(TimeSpan.FromSeconds(5));
+            Assert.That(delivery.DeliveryStatus, Is.EqualTo(expected));
+            Assert.That(_deliveryMetrics.Capture([StreamingPlatform.Twitch]).Single(),
+                Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.Twitch, 1, 1,
+                    keepAuthorization ? 1 : 0, keepAuthorization ? 0 : 1)));
+            await _helix.Received(keepAuthorization ? 1 : 0)
+                .SendChatMessageAsync("3", "4", "invitation", null, Arg.Any<CancellationToken>());
+        }
+        finally
+        {
+            directory.Delete(recursive: true);
+        }
+    }
 
     [Test]
     public async Task Addressed_Response_Uses_Original_Broadcaster_And_Rejects_Closed_Connection()

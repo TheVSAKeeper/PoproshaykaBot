@@ -26,8 +26,8 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         new("Очередь чата", "нет данных"),
     ];
 
-    private readonly Dictionary<ScheduledJob, CachedJobRows> _cachedJobs = [];
-    private readonly List<ScheduledJob> _cachedJobOrder = [];
+    private readonly Dictionary<(ScheduledJob Job, Guid? RuleId), CachedJobRows> _cachedJobs = [];
+    private readonly List<(ScheduledJob Job, Guid? RuleId)> _cachedJobOrder = [];
     private bool _hasCachedQueue;
     private ChatQueueStatus? _cachedQueue;
     private (int Kind, long Value) _cachedQueueSentBucket;
@@ -72,7 +72,7 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             var job = snapshot.Jobs[index];
             if (ResolveJob(job, snapshot.CapturedAt)
                 || index >= _cachedJobOrder.Count
-                || _cachedJobOrder[index] != job.Job)
+                || _cachedJobOrder[index] != (job.Job, job.RuleId))
             {
                 jobsChanged = true;
             }
@@ -100,8 +100,9 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
 
         foreach (var job in snapshot.Jobs)
         {
-            _cachedJobOrder.Add(job.Job);
-            var entry = _cachedJobs[job.Job];
+            var key = (job.Job, job.RuleId);
+            _cachedJobOrder.Add(key);
+            var entry = _cachedJobs[key];
             rows.Add(entry.MainRow);
             if (entry.ErrorRow is { } errorRow)
             {
@@ -211,12 +212,16 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         var untilBucket = DiagnosticsFormat.GetUntilBucket(job.NextRunAt, now);
         var agoBucket = DiagnosticsFormat.GetAgoBucket(job.LastRunAt, now);
 
-        if (_cachedJobs.TryGetValue(job.Job, out var cached)
+        var key = (job.Job, job.RuleId);
+        var name = job.Title ?? Describe(job.Job);
+        if (_cachedJobs.TryGetValue(key, out var cached)
             && cached.NextRunAt == job.NextRunAt
             && cached.Interval == job.Interval
             && cached.LastRunAt == job.LastRunAt
             && cached.AgoBucket == agoBucket
             && cached.UntilBucket == untilBucket
+            && string.Equals(cached.Name, name, StringComparison.Ordinal)
+            && string.Equals(cached.Delivery, job.Delivery, StringComparison.Ordinal)
             && string.Equals(cached.LastError, job.LastError, StringComparison.Ordinal))
         {
             return false;
@@ -227,13 +232,14 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             && cached.Interval == job.Interval
             && cached.LastRunAt == job.LastRunAt
             && cached.AgoBucket == agoBucket
+            && string.Equals(cached.Delivery, job.Delivery, StringComparison.Ordinal)
             ? cached.ScheduleHint
             : Schedule(job, now);
 
-        var name = Describe(job.Job);
         var mainRow = cached is not null
             && cached.NextRunAt == job.NextRunAt
             && cached.UntilBucket == untilBucket
+            && string.Equals(cached.Name, name, StringComparison.Ordinal)
             && ReferenceEquals(cached.ScheduleHint, scheduleHint)
             ? cached.MainRow
             : new DiagnosticsCardRow(name, DiagnosticsFormat.Until(job.NextRunAt, now))
@@ -246,7 +252,8 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         {
             errorRow = null;
         }
-        else if (cached?.ErrorRow is not null && string.Equals(cached.LastError, error, StringComparison.Ordinal))
+        else if (cached?.ErrorRow is not null && string.Equals(cached.Name, name, StringComparison.Ordinal)
+            && string.Equals(cached.LastError, error, StringComparison.Ordinal))
         {
             errorRow = cached.ErrorRow;
         }
@@ -258,11 +265,13 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
             };
         }
 
-        _cachedJobs[job.Job] = new(
+        _cachedJobs[key] = new(
             job.NextRunAt,
             job.Interval,
             job.LastRunAt,
             job.LastError,
+            name,
+            job.Delivery,
             untilBucket,
             agoBucket,
             scheduleHint,
@@ -275,6 +284,7 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
     private static string Schedule(ScheduledJobStatus job, DateTimeOffset now)
     {
         var lastRun = $"последний запуск {DiagnosticsFormat.Ago(job.LastRunAt, now)}";
+        if (job.Delivery is { } delivery) lastRun = $"{lastRun}. {delivery}";
 
         return (job.NextRunAt, job.Interval) switch
         {
@@ -290,6 +300,8 @@ public sealed class QueueDiagnosticsCardViewModel(DiagnosticsSnapshotPublisher p
         TimeSpan? Interval,
         DateTimeOffset? LastRunAt,
         string? LastError,
+        string Name,
+        string? Delivery,
         (int Kind, long Value) UntilBucket,
         (int Kind, long Value) AgoBucket,
         string ScheduleHint,

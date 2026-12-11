@@ -248,6 +248,7 @@ public sealed class ObsOutputChannelBinder(
         var trimmed = outputName.Trim();
         bool shouldTrigger;
         CancellationToken? stopToken = null;
+        var primaryActive = false;
         lock (_stateLock)
         {
             if (started)
@@ -260,10 +261,11 @@ public sealed class ObsOutputChannelBinder(
                 _activeSecondaryOutputs.Remove(trimmed);
                 RemovePendingReconnectForOutputLocked(trimmed, isPrimaryStream: false);
                 shouldTrigger = false;
-                if (confirmedStopped && _stoppedSecondaryOutputs.Add(trimmed) && _lastPrimaryStreamActive
+                if (confirmedStopped && _stoppedSecondaryOutputs.Add(trimmed)
                     && _runCts is { IsCancellationRequested: false } run)
                 {
                     stopToken = run.Token;
+                    primaryActive = _lastPrimaryStreamActive;
                 }
             }
         }
@@ -275,11 +277,11 @@ public sealed class ObsOutputChannelBinder(
 
         if (stopToken is { } token)
         {
-            DispatchOutputStopped(trimmed, token);
+            DispatchOutputStopped(trimmed, primaryActive, token);
         }
     }
 
-    private void DispatchOutputStopped(string outputName, CancellationToken token)
+    private void DispatchOutputStopped(string outputName, bool primaryActive, CancellationToken token)
     {
         if (automaticMessages is null || youtube is null || eventBus is null || !client.IsConnected
             || !obsStore.Load().Enabled || IsBlockedByDebugSession(StreamingPlatform.YouTube))
@@ -290,21 +292,12 @@ public sealed class ObsOutputChannelBinder(
         var at = (clock ?? TimeProvider.System).GetUtcNow();
         var settings = catalogStore.Load();
         var twitch = ChannelCatalogStore.GetActiveChannel(settings, StreamingPlatform.Twitch);
-        if (!ObsOutputNames.IsPrimaryStreamAlias(twitch?.ObsOutputName))
-        {
-            return;
-        }
-
         var channel = settings.Channels.Find(entry => entry.IsConfigured && entry.Platform == StreamingPlatform.YouTube
             && ObsOutputNames.Matches(entry.ObsOutputName, outputName, isPrimaryStream: false));
-        if (channel is null)
-        {
-            return;
-        }
-
-        var broadcast = youtube.GetActiveBroadcast(channel.Key);
+        var broadcast = channel is null ? null : youtube.GetActiveBroadcast(channel.Key);
         var fact = new AutomaticMessageFact(AutomaticMessageTrigger.ObsOutputStopped, at,
-            automaticMessages.GetActiveProfile(), channel.Key, broadcast?.LiveChatId, outputName, true,
+            automaticMessages.GetActiveProfile(), channel?.Key, broadcast?.LiveChatId, outputName,
+            primaryActive && ObsOutputNames.IsPrimaryStreamAlias(twitch?.ObsOutputName),
             SourceStreamId: broadcast?.VideoId);
         eventBus.ContinueAfterPublish(() => automaticMessages.DispatchAsync(fact, token));
     }
