@@ -41,7 +41,9 @@ public sealed class DiagnosticsSnapshotSource(
     ObsIntegrationStore? obsIntegrationStore = null,
     IChatPlatformRegistry? platformRegistry = null)
 {
-    public DiagnosticsSnapshot Capture()
+    public DiagnosticsSnapshot Capture() => Capture(includeHistory: false);
+
+    public DiagnosticsSnapshot Capture(bool includeHistory)
     {
         var eventSub = new[]
             {
@@ -67,12 +69,13 @@ public sealed class DiagnosticsSnapshotSource(
             Read(nameof(SseStatus), CaptureSse),
             Read(nameof(ChatQueueStatus), CaptureChatQueue),
             jobs,
-            Read(nameof(EventBusStatistics), eventBusMetrics.Snapshot),
+            Read(nameof(EventBusStatistics), () => eventBusMetrics.Snapshot(includeHistory)),
             youtubeMonitor is null ? null : Read(nameof(YouTubeMonitoringStatus), youtubeMonitor.CaptureDiagnostics),
             youtubeChat is null ? null : Read(nameof(YouTubeChatStatus), youtubeChat.CaptureDiagnostics),
             youtubeQuota is null ? null : Read(nameof(YouTubeQuotaStatus), youtubeQuota.CaptureDiagnostics),
             activeBroadcastStore is null ? null : Read(nameof(ActiveBroadcastStore), () => activeBroadcastStore.LastSaveError),
-            CapturePlatformChats());
+            CapturePlatformChats(),
+            includeHistory ? Read(nameof(DiagnosticsSnapshot.MemoryHistory), memoryUsageSink.CaptureHistory) : null);
     }
 
     private static ConnectionState ToConnectionState(StreamMonitoringStatus? status)

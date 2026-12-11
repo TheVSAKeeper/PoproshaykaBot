@@ -7,6 +7,7 @@ using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Di;
 using PoproshaykaBot.Core.Infrastructure.Diagnostics;
+using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Infrastructure.Logging;
 using PoproshaykaBot.Core.Infrastructure.Runtime;
@@ -34,6 +35,72 @@ namespace PoproshaykaBot.Wpf.Tests.Diagnostics;
 [TestFixture]
 public class BotDiagnosticsBundleSourceTests
 {
+    [Test]
+    public async Task Пакет_содержит_последние_замеры_и_этап_отказа_после_перезапуска()
+    {
+        var profile = Directory.CreateTempSubdirectory("diagnostics-memory-history");
+        try
+        {
+            var file = Path.Combine(profile.FullName, "memory-history.json");
+            var past = new MemoryUsageSink(file, NullLogger<MemoryUsageSink>.Instance);
+            var at = new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero);
+            for (var index = 0; index < 31; index++)
+            {
+                past.Record(new(at.AddSeconds(index * 2), 123, 32, 12345, 654321, 99, 4, MemorySampleStage.Complete));
+            }
+
+            var failedAt = at.AddSeconds(62);
+            past.Record(new(failedAt, 123, 32, null, 643210, 100, null, MemorySampleStage.OwnProcess));
+            await using var provider = BuildProvider(withYouTubeSources: false, memoryHistoryPath: file);
+            var current = provider.GetRequiredService<MemoryUsageSink>();
+            current.Record(new(failedAt.AddMinutes(2), 456, 64, 23456, 345678, 98, 3, MemorySampleStage.Complete));
+            var source = new BotDiagnosticsBundleSource(
+                provider.GetServices<ISettingsSnapshotContributor>(),
+                provider.GetRequiredService<DiagnosticsSnapshotSource>(),
+                NullLogger<BotDiagnosticsBundleSource>.Instance);
+
+            var text = source.Collect().Single(entry => entry.Name == "bot-snapshot.txt").Text;
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(text, Does.Not.Contain(at.ToString("O")));
+                Assert.That(text, Does.Contain("PID 123 (32 бит) | private bytes 12345 | доступный системный commit 654321"
+                    + " | процессов в системе 99 | дочерних 4 | замер завершён"));
+                Assert.That(text, Does.Contain($"{failedAt:O} | PID 123 (32 бит) | private bytes {DiagnosticsFormat.Unset}"
+                    + $" | доступный системный commit 643210 | процессов в системе 100 | дочерних {DiagnosticsFormat.Unset}"
+                    + " | сбой: чтение сведений о приложении"));
+                Assert.That(text, Does.Contain("PID 456 (64 бит) | private bytes 23456"));
+            }
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
+
+    [Test]
+    public async Task Пакет_показывает_начало_и_длительность_публикации_и_её_обработчика()
+    {
+        await using var provider = BuildProvider(withYouTubeSources: false);
+        var metrics = provider.GetRequiredService<EventBusMetrics>();
+        var start = new DateTimeOffset(2026, 12, 11, 10, 0, 0, TimeSpan.Zero);
+        var handlerStart = start.AddMilliseconds(10);
+        var handlerDuration = TimeSpan.FromMilliseconds(1250);
+        var duration = TimeSpan.FromMilliseconds(1261);
+        metrics.RecordPublish("IncomingMessage", duration, start + duration, start,
+            [new("MessageHandler", handlerStart, handlerDuration)], 1);
+        var source = new BotDiagnosticsBundleSource(
+            provider.GetServices<ISettingsSnapshotContributor>(),
+            provider.GetRequiredService<DiagnosticsSnapshotSource>(),
+            NullLogger<BotDiagnosticsBundleSource>.Instance);
+
+        var text = source.Collect().Single(entry => entry.Name == "bot-snapshot.txt").Text;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(text, Does.Contain($"IncomingMessage | начало {start:O} | длительность {duration:c}"));
+            Assert.That(text, Does.Contain($"MessageHandler | начало {handlerStart:O} | длительность {handlerDuration:c}"));
+        }
+    }
+
     [TestCase(UpdateDetailsAction.Install, "Install", "Failed", "ExecutableReplaced")]
     [TestCase(UpdateDetailsAction.Install, "Install", "Completed", "NewVersionRendered")]
     [TestCase(UpdateDetailsAction.Dismiss, "ApplyOnExit", "Completed", "NewVersionRendered")]
@@ -270,7 +337,8 @@ public class BotDiagnosticsBundleSourceTests
 
     private static ServiceProvider BuildProvider(
         bool withYouTubeSources,
-        IYouTubeMonitorDiagnostics? youtubeMonitor = null)
+        IYouTubeMonitorDiagnostics? youtubeMonitor = null,
+        string? memoryHistoryPath = null)
     {
         var services = new ServiceCollection();
         services
@@ -296,7 +364,7 @@ public class BotDiagnosticsBundleSourceTests
             services.AddSingleton<IYouTubeQuotaGovernor>(new StubYouTubeQuotaGovernor());
         }
 
-        services.AddDiagnostics();
+        services.AddDiagnostics(memoryHistoryPath);
         services.AddSingleton<BotConnectionManager>();
         services.AddSingleton<IBotConnectionController>(sp => sp.GetRequiredService<BotConnectionManager>());
 

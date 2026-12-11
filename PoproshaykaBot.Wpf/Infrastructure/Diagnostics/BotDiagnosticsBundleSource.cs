@@ -498,6 +498,32 @@ public sealed class BotDiagnosticsBundleSource(
         }
     }
 
+    private static void AppendMemoryHistory(StringBuilder builder, IReadOnlyList<MemorySample>? history)
+    {
+        if (history is not { Count: > 0 })
+        {
+            return;
+        }
+
+        static string Number(long? value) => value?.ToString(CultureInfo.InvariantCulture) ?? DiagnosticsFormat.Unset;
+
+        builder.AppendLine("Последние замеры памяти (время UTC, байты):");
+        foreach (var sample in history)
+        {
+            var stage = sample.Stage switch
+            {
+                MemorySampleStage.OwnProcess => "сбой: чтение сведений о приложении",
+                MemorySampleStage.ProcessSnapshot => "сбой: снимок списка процессов",
+                MemorySampleStage.ChildProcesses => "сбой: чтение сведений о дочерних процессах",
+                MemorySampleStage.SystemCommit => "сбой: чтение системного commit",
+                _ => "замер завершён",
+            };
+            builder.AppendLine($"  {sample.MeasuredAt:O} | PID {sample.ProcessId} ({sample.ProcessBits} бит) | "
+                + $"private bytes {Number(sample.PrivateBytes)} | доступный системный commit {Number(sample.AvailableCommitBytes)} | "
+                + $"процессов в системе {Number(sample.SystemProcessCount)} | дочерних {Number(sample.ChildProcessCount)} | {stage}");
+        }
+    }
+
     private static void AppendBus(StringBuilder builder, EventBusStatistics? statistics)
     {
         if (statistics is not { } bus)
@@ -515,11 +541,31 @@ public sealed class BotDiagnosticsBundleSource(
             builder.AppendLine($"  {type.EventType}: публикаций {type.PublishCount}, сбоев {type.HandlerFailureCount}, "
                 + $"суммарно {type.TotalDuration}, максимум {type.MaxDuration}, последняя {Moment(type.LastPublishedAt)}");
         }
+
+        if (bus.LongestPublications is not { Count: > 0 } publications)
+        {
+            return;
+        }
+
+        builder.AppendLine("Самые долгие публикации шины (время UTC):");
+        foreach (var publication in publications)
+        {
+            builder.AppendLine($"  {publication.EventType} | начало {publication.StartedAt:O} | длительность {publication.Duration:c}");
+            if (publication.Handlers.Count == 0)
+            {
+                builder.AppendLine("    Обработчиков нет");
+            }
+
+            foreach (var handler in publication.Handlers)
+            {
+                builder.AppendLine($"    {handler.Handler} | начало {handler.StartedAt:O} | длительность {handler.Duration:c}");
+            }
+        }
     }
 
     private string BuildSnapshot()
     {
-        var snapshot = snapshots.Capture();
+        var snapshot = snapshots.Capture(includeHistory: true);
         var builder = new StringBuilder();
 
         builder.Append("Снимок: ").AppendLine(Moment(snapshot.CapturedAt));
@@ -528,6 +574,7 @@ public sealed class BotDiagnosticsBundleSource(
         AppendErrorSensors(builder);
         AppendStorageHealth(builder);
         AppendMemory(builder, snapshot.Memory);
+        AppendMemoryHistory(builder, snapshot.MemoryHistory);
         AppendConnections(builder, snapshot);
         AppendQueueAndJobs(builder, snapshot);
         AppendBus(builder, snapshot.Bus);

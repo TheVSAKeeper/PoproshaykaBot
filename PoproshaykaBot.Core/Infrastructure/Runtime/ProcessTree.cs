@@ -1,5 +1,6 @@
 ﻿using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Diagnostics;
+using System.ComponentModel;
 using System.Diagnostics;
 using System.Runtime.InteropServices;
 
@@ -15,10 +16,8 @@ internal static class ProcessTree
         return process.PrivateMemorySize64;
     }
 
-    public static IReadOnlyList<ChildProcessUsage> ChildProcesses(ILogger logger)
+    public static IReadOnlyList<ChildProcessUsage> ChildProcesses(ILogger logger, Dictionary<int, int> parentByPid)
     {
-        var parentByPid = SnapshotParentMap();
-
         if (parentByPid.Count == 0)
         {
             return [];
@@ -64,7 +63,7 @@ internal static class ProcessTree
                     var previous = byName.GetValueOrDefault(name);
                     byName[name] = (previous.Count + 1, previous.Bytes + child.PrivateMemorySize64);
                 }
-                catch (Exception exception)
+                catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
                     logger.LogDebug(exception, "Watchdog: процесс {Pid} недоступен для замера памяти", childPid);
                 }
@@ -77,15 +76,16 @@ internal static class ProcessTree
             .ToArray();
     }
 
-    private static Dictionary<int, int> SnapshotParentMap()
+    public static Dictionary<int, int> SnapshotParentMap()
     {
         const uint Th32csSnapprocess = 0x00000002;
+        const int ErrorNoMoreFiles = 18;
         var map = new Dictionary<int, int>();
         var snapshot = CreateToolhelp32Snapshot(Th32csSnapprocess, 0);
 
         if (snapshot == IntPtr.Zero || snapshot == new IntPtr(-1))
         {
-            return map;
+            throw new Win32Exception(Marshal.GetLastWin32Error());
         }
 
         try
@@ -94,13 +94,19 @@ internal static class ProcessTree
 
             if (!Process32First(snapshot, ref entry))
             {
-                return map;
+                throw new Win32Exception(Marshal.GetLastWin32Error());
             }
 
             do
             {
                 map[(int)entry.th32ProcessID] = (int)entry.th32ParentProcessID;
             } while (Process32Next(snapshot, ref entry));
+
+            var error = Marshal.GetLastWin32Error();
+            if (error != ErrorNoMoreFiles)
+            {
+                throw new Win32Exception(error);
+            }
         }
         finally
         {

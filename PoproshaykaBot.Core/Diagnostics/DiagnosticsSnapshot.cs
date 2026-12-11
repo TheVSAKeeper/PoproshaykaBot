@@ -21,4 +21,5 @@ public sealed record DiagnosticsSnapshot(
     YouTubeChatStatus? YouTubeChat = null,
     YouTubeQuotaStatus? YouTubeQuota = null,
     string? ActiveBroadcastSaveError = null,
-    IReadOnlyList<PlatformChatDiagnostics>? PlatformChats = null);
+    IReadOnlyList<PlatformChatDiagnostics>? PlatformChats = null,
+    IReadOnlyList<MemorySample>? MemoryHistory = null);

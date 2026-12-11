@@ -606,7 +606,7 @@ public partial class App : Application
             .AddHttpServer()
             .AddObsIntegration()
             .AddSelfUpdate()
-            .AddDiagnostics();
+            .AddDiagnostics(AppPaths.Combine("memory-history.json"));
 
         services.AddSingleton<BotConnectionManager>();
         services.AddSingleton<IBotConnectionController>(provider => provider.GetRequiredService<BotConnectionManager>());
