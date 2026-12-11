@@ -9,12 +9,39 @@ public sealed class EventBusMetrics
 
     private readonly ConcurrentDictionary<string, TypeCounters> _byType = new(StringComparer.Ordinal);
     private readonly Lock _historyLock = new();
+    private readonly Lock _subscriptionLock = new();
     private readonly PriorityQueue<EventPublicationTiming, TimeSpan> _longest = new();
 
     private long _publishedTotal;
     private long _handlerFailures;
     private long _continuationsStarted;
     private long _continuationFailures;
+    private long _subscriptionsAdded;
+    private long _subscriptionsRemoved;
+
+    internal void RecordSubscriptionAdded()
+    {
+        lock (_subscriptionLock)
+        {
+            _subscriptionsAdded++;
+        }
+    }
+
+    internal void RecordSubscriptionRemoved()
+    {
+        lock (_subscriptionLock)
+        {
+            _subscriptionsRemoved++;
+        }
+    }
+
+    internal (long Added, long Removed, long Remaining) CaptureSubscriptions()
+    {
+        lock (_subscriptionLock)
+        {
+            return (_subscriptionsAdded, _subscriptionsRemoved, _subscriptionsAdded - _subscriptionsRemoved);
+        }
+    }
 
     public void RecordPublish(string eventType, TimeSpan duration, DateTimeOffset publishedAt)
     {

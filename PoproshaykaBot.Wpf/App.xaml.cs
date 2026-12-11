@@ -71,6 +71,7 @@ public partial class App : Application
 
     private readonly UnhandledExceptionJournal _unhandledExceptionJournal = new();
     private ServiceProvider? _services;
+    private InMemoryEventBus? _eventBus;
     private KeepShellLogging? _logging;
     private KeepShellLoggingOptions? _loggingOptions;
     private AppLifetime? _appLifetime;
@@ -152,6 +153,7 @@ public partial class App : Application
         var coreUiLogSink = new UiLogSink();
         SelfLog.Enable(message => Debug.WriteLine($"[Serilog] {message}"));
 
+        var traceEventBus = e.Args.Contains("--trace-event-bus", StringComparer.OrdinalIgnoreCase);
         _loggingOptions = new()
         {
             LogsDirectory = AppPaths.Combine("logs"),
@@ -166,6 +168,7 @@ public partial class App : Application
                 ["Microsoft"] = LogEventLevel.Information,
                 ["Microsoft.AspNetCore"] = LogEventLevel.Warning,
                 ["System.Net.Http.HttpClient"] = LogEventLevel.Warning,
+                [typeof(InMemoryEventBus).FullName!] = traceEventBus ? LogEventLevel.Verbose : LogEventLevel.Debug,
             },
             WriteToDebug = true,
             Configure = configuration => configuration
@@ -324,9 +327,10 @@ public partial class App : Application
 
                     await StartStreamMonitoringAsync(_services.GetServices<StreamMonitoringHost>(), _startedStreamMonitoringHosts);
                     _memoryWatchdog = new(new SerilogLoggerFactory(Log.Logger).CreateLogger(nameof(MemoryWatchdog)),
-                        static () =>
+                        () =>
                         {
                             _runStateStore?.MarkFailure(RunStateStatus.MemoryWatchdog);
+                            LogEventBusSubscriptionSummary();
                             Log.CloseAndFlush();
                         },
                         _services.GetRequiredService<MemoryUsageSink>());
@@ -526,6 +530,7 @@ public partial class App : Application
             ShowFatalErrorNotice();
         }
 
+        LogEventBusSubscriptionSummary();
         HostLog.Information("Завершение работы приложения ({Reason}), код выхода {ExitCode}", _exitReason, e.ApplicationExitCode);
         _bindingErrors?.Dispose();
         _logging?.Dispose();
@@ -533,6 +538,11 @@ public partial class App : Application
         _singleInstanceMutex?.Dispose();
 
         base.OnExit(e);
+    }
+
+    private void LogEventBusSubscriptionSummary()
+    {
+        _eventBus?.LogSubscriptionSummary();
     }
 
     private static void ApplyUiCulture()
@@ -836,6 +846,7 @@ public partial class App : Application
             ValidateOnBuild = true,
             ValidateScopes = true,
         });
+        _eventBus = provider.GetRequiredService<InMemoryEventBus>();
 
         var updates = provider.GetRequiredService<IUpdateCoordinator>();
         var attempts = provider.GetRequiredService<UpdateAttemptJournal>();
@@ -899,9 +910,10 @@ public partial class App : Application
         var enforceShutdownBounds = !IsHeadless || IsGallery;
         using var shutdownWatchdog = enforceShutdownBounds
             ? new ShutdownWatchdog(loggerFactory.CreateLogger(nameof(ShutdownWatchdog)),
-                static () =>
+                () =>
                 {
                     _runStateStore?.MarkFailure(RunStateStatus.ShutdownWatchdog);
+                    LogEventBusSubscriptionSummary();
                     Log.CloseAndFlush();
                 },
                 ShutdownDeadlines.HardDeadline)
@@ -1174,6 +1186,7 @@ public partial class App : Application
                 HostLog.Fatal(exception, "Приложение завершило работу из-за непредвиденной ошибки");
             }
 
+            LogEventBusSubscriptionSummary();
             Log.CloseAndFlush();
         };
     }

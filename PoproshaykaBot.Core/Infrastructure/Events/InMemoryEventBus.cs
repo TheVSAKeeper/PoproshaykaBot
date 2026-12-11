@@ -12,6 +12,19 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
     private readonly Lock _syncLock = new();
     private readonly AsyncLocal<PublishScope?> _currentScope = new();
     private readonly EventBusMetrics _metrics = metrics ?? new();
+    private int _subscriptionSummaryLogged;
+
+    public void LogSubscriptionSummary()
+    {
+        if (Interlocked.Exchange(ref _subscriptionSummaryLogged, 1) != 0)
+        {
+            return;
+        }
+
+        var (added, removed, remaining) = _metrics.CaptureSubscriptions();
+        logger.LogInformation("Подписки шины за сеанс: зарегистрировано {Added}, снято {Removed}, осталось {Remaining}",
+            added, removed, remaining);
+    }
 
     public async Task PublishAsync<TEvent>(TEvent @event, CancellationToken cancellationToken = default)
         where TEvent : IEvent
@@ -147,7 +160,8 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
             registrations.Add(registration);
         }
 
-        logger.LogDebug("Добавлена подписка на событие {EventType}", typeof(TEvent).Name);
+        _metrics.RecordSubscriptionAdded();
+        logger.LogTrace("Добавлена подписка на событие {EventType}", typeof(TEvent).Name);
 
         return new(() =>
         {
@@ -159,7 +173,8 @@ public sealed class InMemoryEventBus(ILogger<InMemoryEventBus> logger, EventBusM
                 }
             }
 
-            logger.LogDebug("Удалена подписка на событие {EventType}", typeof(TEvent).Name);
+            _metrics.RecordSubscriptionRemoved();
+            logger.LogTrace("Удалена подписка на событие {EventType}", typeof(TEvent).Name);
         });
     }
 

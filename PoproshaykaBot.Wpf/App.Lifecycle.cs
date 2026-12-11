@@ -85,6 +85,7 @@ public partial class App
         }
 
         _runStateStore?.ClearCleanExit(reason: AppExitReason.ForcedRestart);
+        (Current as App)?.LogEventBusSubscriptionSummary();
         HostLog.Information("Завершение работы приложения ({Reason}), код выхода {ExitCode}", AppExitReason.ForcedRestart, -1);
         Log.CloseAndFlush();
         Process.GetCurrentProcess().Kill();
