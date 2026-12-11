@@ -10,7 +10,7 @@ using AtomicFile = PoproshaykaBot.Core.Infrastructure.Persistence.AtomicFile;
 
 namespace PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
 
-public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, string? filePath = null)
+public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, string? filePath = null, Guid? runId = null)
 {
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -117,11 +117,25 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
         }
     }
 
-    internal string? ReadDiagnostic()
+    internal (string? Text, Guid? RunId, DateTimeOffset? Timestamp, bool ReadError) ReadDiagnostic()
     {
         lock (_sync)
         {
-            return ReadLocked() is { } attempt ? JsonSerializer.Serialize(attempt, JsonOptions) : null;
+            try
+            {
+                var attempt = ReadFile();
+                return attempt is null ? (null, null, null, true)
+                    : (JsonSerializer.Serialize(attempt, JsonOptions), attempt.RunId, attempt.Timestamp, false);
+            }
+            catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+            {
+                return default;
+            }
+            catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
+            {
+                logger.LogWarning(exception, "Не удалось прочитать запись об обновлении");
+                return (null, null, null, true);
+            }
         }
     }
 
@@ -164,10 +178,10 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
         _restored = true;
         try
         {
-            if (File.Exists(_filePath))
-            {
-                _current = JsonSerializer.Deserialize<Attempt>(File.ReadAllText(_filePath), JsonOptions);
-            }
+            _current = ReadFile();
+        }
+        catch (Exception exception) when (exception is FileNotFoundException or DirectoryNotFoundException)
+        {
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
         {
@@ -177,10 +191,17 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
         return _current;
     }
 
+    private Attempt? ReadFile()
+    {
+        using var stream = new FileStream(_filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        return JsonSerializer.Deserialize<Attempt>(stream, JsonOptions);
+    }
+
     private void WriteLocked(Attempt updated)
     {
         try
         {
+            updated = updated with { RunId = runId, Timestamp = DateTimeOffset.UtcNow };
             AtomicFile.Save(_filePath, JsonSerializer.Serialize(updated, JsonOptions), keepBackup: false);
             _current = updated;
         }
@@ -191,7 +212,8 @@ public sealed class UpdateAttemptJournal(ILogger<UpdateAttemptJournal> logger, s
     }
 
     private sealed record Attempt(string SourceVersion, string TargetVersion, string? Asset,
-        ActionKind Action, StageKind Stage, ResultKind Result, string? Failure = null);
+        ActionKind Action, StageKind Stage, ResultKind Result, string? Failure = null,
+        Guid? RunId = null, DateTimeOffset? Timestamp = null);
 
     private enum ActionKind
     {

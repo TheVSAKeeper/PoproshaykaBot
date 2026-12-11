@@ -128,6 +128,7 @@ public partial class App
             }
 
             _runStateStore?.ClearCleanExit();
+            LogRun.BeginNextRun();
             _previousRunState = BeginRunStateSession(_isFinalizeUpdate);
 
             currentUiSettingsPath = AppPaths.SettingsFile(SettingsFileNames.UiPreferencesFileName);

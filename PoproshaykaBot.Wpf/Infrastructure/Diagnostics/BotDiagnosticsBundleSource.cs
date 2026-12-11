@@ -34,72 +34,123 @@ public sealed class BotDiagnosticsBundleSource(
     Func<string?>? webView2VersionProvider = null,
     Func<IReadOnlyList<DisplayMonitorInfo>>? displayMonitorProvider = null,
     RunStateStore? runStateStore = null,
-    UpdateAttemptJournal? updateAttempts = null) : IDiagnosticsBundleSource
+    UpdateAttemptJournal? updateAttempts = null,
+    KeepShellLoggingOptions? logging = null,
+    BotDiagnosticsPrivacySource? privacy = null) : IDiagnosticsBundleSource
 {
     private const int MaxBindingErrorLines = 30;
     private const int MaxBindingMessageLength = 240;
     private const int MaxRecentBroadcastLines = 8;
+    private const int MaxIncidentLogEvents = 20;
 
     private readonly Func<string?> _webView2VersionProvider = webView2VersionProvider ?? TryReadWebView2Version;
     private readonly Func<IReadOnlyList<DisplayMonitorInfo>> _displayMonitorProvider = displayMonitorProvider ?? DisplayMonitorProbe.Capture;
 
     public IEnumerable<DiagnosticsEntry> Collect()
     {
-        if (Build("settings.txt", BuildSettings) is { } settingsEntry)
+        yield return Build("settings.txt", BuildSettings);
+        yield return Build("bot-snapshot.txt", BuildSnapshot);
+        yield return BuildLaunchHistory();
+        var attempt = updateAttempts?.ReadDiagnostic() ?? default;
+        yield return new DiagnosticsEntry("update-attempt.json", attempt.Text ?? string.Empty)
         {
-            yield return settingsEntry;
-        }
-
-        if (Build("bot-snapshot.txt", BuildSnapshot) is { } snapshotEntry)
-        {
-            yield return snapshotEntry;
-        }
-
-        if (runStateStore is not null && Build("launch-history.txt", BuildLaunchHistory) is { } launchHistory)
-        {
-            yield return launchHistory;
-        }
-
-        if (updateAttempts?.ReadDiagnostic() is { } attempt)
-        {
-            yield return new DiagnosticsEntry("update-attempt.json", attempt);
-        }
+            Status = attempt.ReadError ? DiagnosticsSourceStatus.ReadError
+                : attempt.Text is null ? DiagnosticsSourceStatus.Missing : DiagnosticsSourceStatus.Collected,
+            FirstTimestamp = attempt.Timestamp,
+            LastTimestamp = attempt.Timestamp,
+        };
     }
 
-    private string BuildLaunchHistory()
+    public DiagnosticsIncident? CollectIncident()
     {
-        var builder = new StringBuilder();
-        foreach (var record in runStateStore!.ReadLaunchHistory(logger))
+        var previousFailure = previousRun is { WasUnclean: true, Record: { } record }
+            && record.ExitReason is null or AppExitReason.Failed ? record : null;
+        var failure = (runStateStore?.ReadLaunchHistory(logger) ?? [])
+            .Where(item => item.Status is not (RunStateStatus.None or RunStateStatus.Running)
+                || item.ExitReason == AppExitReason.Failed)
+            .Append(previousFailure)
+            .OfType<RunStateRecord>()
+            .MaxBy(item => item.StartedAtUtc);
+        if (failure is null)
         {
-            if (record.Launch is not { } launch)
+            return null;
+        }
+
+        var events = new List<string>();
+        if (failure.RunId is { } runId)
+        {
+            if (logging is not null)
             {
-                continue;
+                events.AddRange(BotDiagnosticLog.Read(logging, logger)
+                    .Where(entry => entry.RunId == runId)
+                    .TakeLast(MaxIncidentLogEvents)
+                    .Select(entry => entry.Timestamp is { } timestamp ? $"{timestamp:O} | {entry.Line}" : entry.Line));
             }
 
-            var exit = record.Status switch
+            if (updateAttempts?.ReadDiagnostic() is { RunId: var attemptRunId, Text: { } attempt }
+                && attemptRunId == runId)
             {
-                RunStateStatus.MemoryWatchdog => "превышен предел памяти",
-                RunStateStatus.ShutdownWatchdog => "превышено время завершения работы",
-                RunStateStatus.StartupFailed => "ошибка запуска",
-                RunStateStatus.StopFailed => "ошибка завершения работы",
-                RunStateStatus.FatalShutdown => "непредвиденная ошибка",
-                _ => record.ExitReason switch
-                {
-                    AppExitReason.Normal => "штатное завершение",
-                    AppExitReason.AlreadyRunning => "другая копия уже запущена",
-                    AppExitReason.Failed => "ошибка приложения",
-                    AppExitReason.UpdatePending => "перезапуск для обновления",
-                    AppExitReason.Restart or AppExitReason.ForcedRestart => "перезапуск по команде пользователя",
-                    _ => "причина завершения не записана",
-                },
-            };
-            builder.AppendLine($"{Moment(record.StartedAtUtc)} | {launch.ExecutableName ?? DiagnosticsFormat.Unset} | "
-                + $"версия {record.Version} | коммит {record.Commit ?? DiagnosticsFormat.Unset} | процесс {launch.Architecture} | "
-                + $"профиль {launch.ProfileId} | запуск после обновления: {YesNo(launch.AfterUpdate)} | {exit}");
+                events.Add(attempt);
+            }
         }
 
-        return builder.ToString();
+        var cause = failure.Status == RunStateStatus.Running && failure.ExitReason is null
+            ? "запуск прервался, последнее состояние записано до завершения работы"
+            : Exit(failure);
+        if (failure.ExceptionType is { } exceptionType)
+        {
+            cause += $". {exceptionType}";
+        }
+
+        return new($"Аварийный запуск {failure.RunId?.ToString("N") ?? DiagnosticsFormat.Unset}, "
+            + $"PID {failure.ProcessId}, {failure.StartedAtUtc:O}, версия {failure.Version}", cause, events);
     }
+
+    public DiagnosticsPrivacyFacts CollectPrivacy() => privacy?.Collect(logger) ?? DiagnosticsPrivacyFacts.Empty;
+
+    private DiagnosticsEntry BuildLaunchHistory()
+    {
+        const string name = "launch-history.txt";
+        var unreadable = 0;
+        var records = runStateStore?.ReadLaunchHistory(out unreadable, logger) ?? [];
+        var builder = new StringBuilder();
+        foreach (var record in records)
+        {
+            var launch = record.Launch!;
+            builder.AppendLine($"{record.StartedAtUtc:O} | {launch.ExecutableName ?? DiagnosticsFormat.Unset} | "
+                + $"версия {record.Version} | коммит {record.Commit ?? DiagnosticsFormat.Unset} | процесс {launch.Architecture} | "
+                + $"профиль {launch.ProfileId} | запуск после обновления: {YesNo(launch.AfterUpdate)} | {Exit(record)}"
+                + $" | запуск {record.RunId?.ToString("N") ?? DiagnosticsFormat.Unset}");
+        }
+
+        return new(name, builder.ToString())
+        {
+            Status = records.Count == 0
+                ? (unreadable == 0 ? DiagnosticsSourceStatus.Missing : DiagnosticsSourceStatus.ReadError)
+                : (unreadable == 0 ? DiagnosticsSourceStatus.Collected : DiagnosticsSourceStatus.Truncated),
+            FirstLine = 1,
+            FirstTimestamp = records.Count == 0 ? null : records[0].StartedAtUtc,
+            LastTimestamp = records.Count == 0 ? null : records[^1].StartedAtUtc,
+        };
+    }
+
+    private static string Exit(RunStateRecord record) => record.Status switch
+    {
+        RunStateStatus.MemoryWatchdog => "превышен предел памяти",
+        RunStateStatus.ShutdownWatchdog => "превышено время завершения работы",
+        RunStateStatus.StartupFailed => "ошибка запуска",
+        RunStateStatus.StopFailed => "ошибка завершения работы",
+        RunStateStatus.FatalShutdown => "непредвиденная ошибка",
+        _ => record.ExitReason switch
+        {
+            AppExitReason.Normal => "штатное завершение",
+            AppExitReason.AlreadyRunning => "другая копия уже запущена",
+            AppExitReason.Failed => "ошибка приложения",
+            AppExitReason.UpdatePending => "перезапуск для обновления",
+            AppExitReason.Restart or AppExitReason.ForcedRestart => "перезапуск по команде пользователя",
+            _ => "причина завершения не записана",
+        },
+    };
 
     private static void Append(StringBuilder builder, string store, string description)
     {
@@ -134,19 +185,19 @@ public sealed class BotDiagnosticsBundleSource(
         }
     }
 
-    private DiagnosticsEntry? Build(string name, Func<string> build)
+    private DiagnosticsEntry Build(string name, Func<string> build)
     {
         try
         {
             var text = build();
 
-            return string.IsNullOrWhiteSpace(text) ? null : new DiagnosticsEntry(name, text);
+            return new DiagnosticsEntry(name, text);
         }
         catch (Exception exception)
         {
             logger.LogWarning(exception, "Запись {Entry} в пакет диагностики не собралась", name);
 
-            return null;
+            return new DiagnosticsEntry(name, string.Empty) { Status = DiagnosticsSourceStatus.ReadError };
         }
     }
 

@@ -9,7 +9,8 @@ public sealed record RunStateRecord(
     string? ExceptionType,
     DateTimeOffset UpdatedAtUtc,
     RunLaunchInfo? Launch = null,
-    AppExitReason? ExitReason = null);
+    AppExitReason? ExitReason = null,
+    Guid? RunId = null);
 
 public sealed record PreviousRunState(bool WasUnclean, RunStateRecord? Record)
 {

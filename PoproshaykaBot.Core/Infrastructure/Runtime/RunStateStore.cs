@@ -32,7 +32,8 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
 
     public string FilePath => _filePath;
 
-    public PreviousRunState BeginSession(string version, string? commit = null, ILogger? logger = null, RunLaunchInfo? launch = null)
+    public PreviousRunState BeginSession(string version, string? commit = null, ILogger? logger = null,
+        RunLaunchInfo? launch = null, Guid? runId = null)
     {
         var previous = ReadPrevious(logger);
         var now = _timeProvider.GetUtcNow();
@@ -44,14 +45,16 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
             RunStateStatus.Running,
             null,
             now,
-            launch);
+            launch,
+            RunId: runId ?? Guid.NewGuid());
 
         lock (_sync)
         {
             _current = record;
+            _historyFilePath = null;
             if (launch is not null)
             {
-                var name = string.Create(CultureInfo.InvariantCulture, $"run-{now.UtcTicks:D19}-{Guid.NewGuid():N}.json");
+                var name = string.Create(CultureInfo.InvariantCulture, $"run-{now.UtcTicks:D19}-{record.RunId:N}.json");
                 _historyFilePath = Path.Combine(HistoryDirectory, name);
                 PersistHistoryLocked(record, logger);
                 PruneHistory(logger);
@@ -121,20 +124,46 @@ public sealed class RunStateStore(string? filePath = null, TimeProvider? timePro
         }
     }
 
-    public IReadOnlyList<RunStateRecord> ReadLaunchHistory(ILogger? logger = null)
+    public IReadOnlyList<RunStateRecord> ReadLaunchHistory(ILogger? logger = null) =>
+        ReadLaunchHistory(out _, logger);
+
+    public IReadOnlyList<RunStateRecord> ReadLaunchHistory(out int unreadable, ILogger? logger = null)
     {
+        unreadable = 0;
         var records = new List<RunStateRecord>();
-        foreach (var path in GetHistoryFiles(HistoryDirectory).Take(RetainedLaunches))
+        string[] paths;
+        try
+        {
+            paths = Directory.GetFiles(HistoryDirectory, "run-*.json");
+        }
+        catch (DirectoryNotFoundException)
+        {
+            return records;
+        }
+        catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
+        {
+            unreadable++;
+            logger?.LogWarning(exception, "Не удалось прочитать историю запусков");
+            return records;
+        }
+
+        foreach (var path in paths.OrderDescending(StringComparer.Ordinal).Take(RetainedLaunches))
         {
             try
             {
-                if (JsonSerializer.Deserialize<RunStateRecord>(File.ReadAllText(path), JsonOptions) is { Launch: not null } record)
+                using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+                if (JsonSerializer.Deserialize<RunStateRecord>(stream, JsonOptions) is { Launch: not null } record)
                 {
                     records.Add(record);
+                }
+                else
+                {
+                    unreadable++;
                 }
             }
             catch (Exception exception) when (exception is IOException or UnauthorizedAccessException or JsonException)
             {
+                unreadable++;
                 logger?.LogWarning(exception, "Не удалось прочитать запись истории запусков");
             }
         }

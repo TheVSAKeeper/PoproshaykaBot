@@ -61,12 +61,13 @@ public partial class App : Application
 {
     public App() => UiLanguage.Initialize(UiCulture.Russian);
 
-    private const string OutputTemplate = "[{Timestamp:HH:mm:ss.fff} {Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}";
+    private const string ConsoleOutputTemplate = "[{Timestamp:HH:mm:ss.fff} {Level:u3}] [{SourceContext}] {Message:lj}{NewLine}{Exception}";
     private const string SessionStartLine = AppInfo.SessionStartMarker + "...";
 
     private static int _fatalErrorHandled;
     private static int _restartRequested;
     private static RunStateStore? _runStateStore;
+    private static readonly BotDiagnosticLog.RunEnricher LogRun = new();
     private static readonly UnobservedTaskExceptionTracker UnobservedTaskExceptions = new();
 
     private readonly UnhandledExceptionJournal _unhandledExceptionJournal = new();
@@ -159,7 +160,7 @@ public partial class App : Application
         {
             LogsDirectory = AppPaths.Combine("logs"),
             FileNamePrefix = AppInfo.LogFilePrefix,
-            OutputTemplate = OutputTemplate,
+            OutputTemplate = BotDiagnosticLog.OutputTemplate,
             RetainedFileCountLimit = 31,
             FileSizeLimitBytes = 50L * 1024 * 1024,
             RollOnFileSizeLimit = true,
@@ -173,7 +174,8 @@ public partial class App : Application
             },
             WriteToDebug = true,
             Configure = configuration => configuration
-                .WriteTo.Console(outputTemplate: OutputTemplate)
+                .Enrich.With(LogRun)
+                .WriteTo.Console(outputTemplate: ConsoleOutputTemplate)
                 .WriteTo.Sink(coreUiLogSink, LogEventLevel.Information),
         };
 
@@ -647,7 +649,9 @@ public partial class App : Application
             provider.GetRequiredService<ILogger<DiagnosticsSnapshotPublisher>>()));
 
         services.AddSingleton<IDiagnosticsBundleSource, BotDiagnosticsBundleSource>();
-        services.AddSingleton<UpdateAttemptJournal>();
+        services.AddSingleton<BotDiagnosticsPrivacySource>();
+        services.AddSingleton(provider => new UpdateAttemptJournal(
+            provider.GetRequiredService<ILogger<UpdateAttemptJournal>>(), runId: LogRun.RunId));
         services.AddSingleton<ISecretValueProvider>(static provider =>
             new DelegateSecretValueProvider("настройки MCP", () =>
             {
@@ -663,6 +667,13 @@ public partial class App : Application
         services.AddSingleton<IDiagnosticsCard, SseDiagnosticsCardViewModel>();
         services.AddSingleton<IDiagnosticsCard, QueueDiagnosticsCardViewModel>();
         services.AddSingleton<IDiagnosticsCard, EventBusDiagnosticsCardViewModel>();
+        services.Replace(ServiceDescriptor.Singleton<DiagnosticsCollector>(provider =>
+        {
+            var cards = provider.GetServices<IDiagnosticsCard>().Select(card =>
+                card is EventBusDiagnosticsCardViewModel bus
+                    ? bus.ForReport(provider.GetRequiredService<EventBusMetrics>()) : card).ToArray();
+            return ActivatorUtilities.CreateInstance<DiagnosticsCollector>(provider, (IEnumerable<IDiagnosticsCard>)cards);
+        }));
 
         services.AddSingleton<McpConnectNotificationGate>();
         services.AddSingleton<IMcpConnectNotificationGate>(static provider => provider.GetRequiredService<McpConnectNotificationGate>());
@@ -1175,7 +1186,7 @@ public partial class App : Application
         using var loggerFactory = new SerilogLoggerFactory(Log.Logger);
         return store.BeginSession(
             AppInfo.Version, AppInfo.Commit, loggerFactory.CreateLogger<RunStateStore>(),
-            RunLaunchInfo.Capture(AppPaths.BaseDirectory, afterUpdate));
+            RunLaunchInfo.Capture(AppPaths.BaseDirectory, afterUpdate), LogRun.RunId);
     }
 
     private void AttachFatalExceptionTrap()

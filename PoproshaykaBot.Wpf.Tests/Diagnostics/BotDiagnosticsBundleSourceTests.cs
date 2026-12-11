@@ -1,5 +1,6 @@
 ﻿using KeepShell.Diagnostics;
 using Microsoft.Extensions.DependencyInjection;
+using KeepShell.Bootstrap;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Broadcast;
 using PoproshaykaBot.Core.Chat;
@@ -27,7 +28,15 @@ using PoproshaykaBot.Core.Update;
 using PoproshaykaBot.Core.Users.Avatars;
 using PoproshaykaBot.Core.YouTube.Quota;
 using PoproshaykaBot.Wpf.Infrastructure.Diagnostics;
+using PoproshaykaBot.Wpf.Tests.Support;
+using PoproshaykaBot.Wpf.ViewModels.Diagnostics;
+using Serilog.Events;
+using Serilog.Formatting.Display;
+using Serilog.Parsing;
+using System.Globalization;
 using System.IO;
+using System.IO.Compression;
+using System.Security.Cryptography;
 using System.Text.Json;
 using KeepShell.Updates.Wpf;
 
@@ -36,6 +45,189 @@ namespace PoproshaykaBot.Wpf.Tests.Diagnostics;
 [TestFixture]
 public class BotDiagnosticsBundleSourceTests
 {
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task Экспорт_читает_реальный_ZIP_и_сохраняет_исходные_журналы(bool crashed)
+    {
+        const string login = "testfixturechannel";
+        const string display = "Test Fixture Channel";
+        const string user = "testfixtureviewer";
+        const string userDisplay = "Test Fixture Viewer";
+        const string message = "Напоминание из тестового эфира";
+        const string token = "diagnostic-token-fixture";
+        const string password = "diagnostic-password-fixture";
+        var profile = Directory.CreateTempSubdirectory("diagnostics-zip");
+        try
+        {
+            string InProfile(string name) => Path.Combine(profile.FullName, name);
+            var logging = new KeepShellLoggingOptions { LogsDirectory = profile.FullName };
+            var options = new DiagnosticsOptions
+            {
+                AppName = "PoproshaykaBot",
+                DataDirectory = profile.FullName,
+                BundleLogTailLines = 4,
+            };
+            var time = new ManualTimeProvider();
+            var historyPath = InProfile(RunStateStore.FileName);
+            var testedRun = Guid.NewGuid();
+            var otherRun = Guid.NewGuid();
+            var first = new RunStateStore(historyPath, time);
+            var launch = RunLaunchInfo.Capture(profile.FullName, afterUpdate: false);
+            first.BeginSession("3.2.5", launch: launch, runId: testedRun);
+            if (crashed)
+            {
+                first.MarkFailure(RunStateStatus.FatalShutdown, new InvalidOperationException("private exception text"));
+            }
+            else
+            {
+                first.ClearCleanExit();
+            }
+
+            var attempts = new UpdateAttemptJournal(NullLogger<UpdateAttemptJournal>.Instance,
+                InProfile("update-attempt.json"), testedRun);
+            attempts.BeforeSwap(new PendingUpdate("3.2.6", InProfile("staged.exe"), InProfile("bot.exe"), "hash"));
+            if (!crashed)
+            {
+                await File.WriteAllTextAsync(InProfile("update-attempt.json"), "{");
+            }
+            time.Advance(TimeSpan.FromMinutes(1));
+            var history = new RunStateStore(historyPath, time);
+            var previous = history.BeginSession("3.2.6", launch: launch, runId: otherRun);
+            await File.WriteAllTextAsync(InProfile("launch-history/run-invalid.json"), "{");
+
+            var logPath = InProfile("log-20260902.log");
+            var text = $"{login} | @{login} | {display} | {user} | @{user} | {userDisplay} | {message}";
+            var logFormatter = new MessageTemplateTextFormatter(BotDiagnosticLog.OutputTemplate, CultureInfo.InvariantCulture);
+            var logTemplate = new MessageTemplateParser().Parse("{Message}");
+            var logStart = new DateTimeOffset(2026, 9, 2, 12, 0, 0, TimeSpan.Zero);
+            string LogLine(int seconds, LogEventLevel level, string category, Guid runId, string body)
+            {
+                using var writer = new StringWriter(CultureInfo.InvariantCulture);
+                logFormatter.Format(new LogEvent(logStart.AddSeconds(seconds), level, null, logTemplate,
+                [
+                    new("SourceContext", new ScalarValue(category)),
+                    new("RunId", new ScalarValue(runId.ToString("N"))),
+                    new("Message", new ScalarValue(body)),
+                ]), writer);
+                return writer.ToString().TrimEnd('\r', '\n');
+            }
+
+            await File.WriteAllLinesAsync(logPath,
+            [
+                "[12:00:00 INF] [Test] начало журнала без идентификатора",
+                LogLine(1, LogEventLevel.Information, "ChatSender", testedRun, $"ChatSender: сообщение отправлено в канал {login} – {message}"),
+                LogLine(2, LogEventLevel.Error, "Test", testedRun, $"{text} | {profile.FullName}"),
+                LogLine(3, LogEventLevel.Error, "Test", testedRun, $"access_token={token} password={password}"),
+                LogLine(60, LogEventLevel.Information, "Test", otherRun, "событие соседнего запуска"),
+            ]);
+            await using var lockedLog = new FileStream(InProfile("log-20260901.log"),
+                FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+
+            var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, InProfile("app-settings.json"));
+            settings.Mutate(value => value.Twitch.Channel = login);
+            var catalog = new ChannelCatalogStore(filePath: InProfile("channels.json"));
+            catalog.Mutate(value => value.Channels.Add(new ChannelCatalogEntry
+            {
+                ChannelId = "314159265", Platform = StreamingPlatform.Twitch, Handle = login, DisplayName = display,
+            }));
+            var users = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+            users.TrackMessage(new PlatformUserKey(StreamingPlatform.Twitch, "83247"), user);
+            users.TrackMessage(new PlatformUserKey(StreamingPlatform.Twitch, "83248"), userDisplay);
+            var privacy = new BotDiagnosticsPrivacySource(logging, settings,
+                new DebugChannelStore(filePath: InProfile("debug.json")), catalog,
+                new YouTubeSettingsStore(filePath: InProfile("youtube.json")), [], users);
+
+            await using var provider = BuildProvider(withYouTubeSources: false,
+                memoryHistoryPath: InProfile("memory-history.json"));
+            await provider.GetRequiredService<IEventBus>().PublishAsync(
+                new PlatformAuthorizationRefreshed(StreamingPlatform.Twitch, PlatformAuthRole.Bot));
+            var snapshots = provider.GetRequiredService<DiagnosticsSnapshotSource>();
+            var dispatcher = new ManualUiDispatcher();
+            var publisher = new DiagnosticsSnapshotPublisher(dispatcher, snapshots.Capture,
+                NullLogger<DiagnosticsSnapshotPublisher>.Instance);
+            var card = new EventBusDiagnosticsCardViewModel(publisher).ForReport(provider.GetRequiredService<EventBusMetrics>());
+            var source = new BotDiagnosticsBundleSource(
+                [new DelegateSettingsSnapshotContributor(() => [new("Наблюдения", text), new("Проверка", $"{token} | {password}")])],
+                snapshots, NullLogger<BotDiagnosticsBundleSource>.Instance, previous,
+                webView2VersionProvider: () => null, displayMonitorProvider: () => [],
+                runStateStore: history, updateAttempts: attempts, logging: logging, privacy: privacy);
+            var monitor = new PerformanceMonitor(options, dispatcher, NullLogger<PerformanceMonitor>.Instance);
+            var secrets = new BotDiagnosticsSecretSource(
+                [new DelegateSecretValueProvider("проверка", () => [token, password])],
+                NullLogger<BotDiagnosticsSecretSource>.Instance);
+            var collector = new DiagnosticsCollector(monitor, new PerformanceFormat(options), options, logging, [source], [secrets], [card]);
+            var files = new[] { logPath, InProfile("update-attempt.json") }
+                .Concat(Directory.GetFiles(InProfile("launch-history"), "run-*.json")).ToArray();
+            string[] Hashes() => files.Select(file => Convert.ToHexString(SHA256.HashData(File.ReadAllBytes(file)))).ToArray();
+            var hashes = Hashes();
+
+            foreach (var raw in new[] { false, true })
+            {
+                var archivePath = collector.Save(collector.Build(raw));
+                using var archive = await ZipFile.OpenReadAsync(archivePath);
+                var entries = new Dictionary<string, string>(StringComparer.Ordinal);
+                foreach (var entry in archive.Entries)
+                {
+                    await using var entryStream = await entry.OpenAsync();
+                    using var reader = new StreamReader(entryStream);
+                    entries.Add(entry.FullName, await reader.ReadToEndAsync());
+                }
+
+                using (Assert.EnterMultipleScope())
+                {
+                    var contents = entries[DiagnosticsBundle.ContentsEntry];
+                    Assert.That(contents, Does.Contain("launch-history.txt | truncated | 1–2"));
+                    Assert.That(contents, Does.Contain(time.GetUtcNow().ToString("O")));
+                    Assert.That(contents, Does.Contain("logs/log-20260902.log | truncated | 2–5"));
+                    Assert.That(contents, Does.Contain("logs/log-20260901.log | read error"));
+                    Assert.That(contents, Does.Contain("2026-09-02T12:00:01.0000000+00:00 – 2026-09-02T12:01:00.0000000+00:00"));
+                    Assert.That(contents, Does.Contain(crashed ? "update-attempt.json | collected" : "update-attempt.json | read error"));
+                    Assert.That(entries[DiagnosticsBundle.SummaryEntry],
+                        Does.Contain("PlatformAuthorizationRefreshed: 1 · 0"), "ZIP event counters in summary");
+                    Assert.That(entries["bot-snapshot.txt"],
+                        Does.Contain("PlatformAuthorizationRefreshed: публикаций 1, сбоев 0"));
+                    Assert.That(entries.ContainsKey(DiagnosticsBundle.IncidentEntry), Is.EqualTo(crashed), "ZIP incident membership");
+                    if (crashed && entries.TryGetValue(DiagnosticsBundle.IncidentEntry, out var incident))
+                    {
+                        Assert.That(incident, Does.Contain(testedRun.ToString("N")));
+                        Assert.That(incident, Does.Contain(nameof(InvalidOperationException)));
+                        Assert.That(incident, Does.Contain("VerifiedAndPrepared"));
+                        Assert.That(incident, Does.Not.Contain("событие соседнего запуска"));
+                    }
+
+                    foreach (var entry in entries.Values)
+                    {
+                        Assert.That(entry, Does.Not.Contain(token).And.Not.Contain(password));
+                    }
+
+                    foreach (var name in new[] { login, display, user, userDisplay, "@" + login, "@" + user, message })
+                    {
+                        Assert.That(entries["settings.txt"], raw ? Does.Contain(name) : Does.Not.Contain(name), "ZIP support facts");
+                        Assert.That(entries["logs/log-20260902.log"], raw ? Does.Contain(name) : Does.Not.Contain(name), "ZIP support facts");
+                        if (!raw)
+                        {
+                            Assert.That(string.Join('\n', entries.Values), Does.Not.Contain(name), "ZIP support facts");
+                        }
+                    }
+
+                    if (!raw)
+                    {
+                        var anonymized = entries["settings.txt"].Split(Environment.NewLine)[0]["Наблюдения: ".Length..];
+                        Assert.That(anonymized, Does.Contain("<CHANNEL").And.Contain("<USER").And.Contain("<MESSAGE>"));
+                        Assert.That(entries["logs/log-20260902.log"], Does.Contain(anonymized));
+                        Assert.That(string.Join('\n', entries.Values), Does.Not.Contain(profile.FullName));
+                    }
+
+                    Assert.That(Hashes(), Is.EqualTo(hashes), "ZIP leaves source journal hashes unchanged");
+                }
+            }
+        }
+        finally
+        {
+            profile.Delete(recursive: true);
+        }
+    }
+
     [Test]
     public async Task Пакет_содержит_последние_замеры_и_этап_отказа_после_перезапуска()
     {
