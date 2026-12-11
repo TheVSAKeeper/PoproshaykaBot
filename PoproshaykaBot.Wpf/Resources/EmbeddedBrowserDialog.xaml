@@ -21,9 +21,9 @@
                         <Border DockPanel.Dock="Top" Background="{DynamicResource Bg.Surface}" BorderBrush="{DynamicResource Border.Subtle}"
                                 BorderThickness="0,0,0,1" ks:TitleBarBehavior.IsWindowChrome="True">
                             <DockPanel>
-                                <Button DockPanel.Dock="Right" Style="{DynamicResource Chrome.Button.Close}" ks:ChromeAction.Action="Close"
+                                <Button DockPanel.Dock="Right" Style="{StaticResource Chrome.Button.Close}" ks:ChromeAction.Action="Close"
                                         shell:WindowChrome.IsHitTestVisibleInChrome="True" ToolTip="Закрыть" AutomationProperties.Name="Закрыть окно">
-                                    <Path Style="{DynamicResource Chrome.Glyph.Close}" />
+                                    <Path Style="{StaticResource Chrome.Glyph.Close}" />
                                 </Button>
                                 <TextBlock Text="{TemplateBinding Title}" Margin="14,0" VerticalAlignment="Center"
                                            TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
