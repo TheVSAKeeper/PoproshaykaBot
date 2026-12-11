@@ -76,6 +76,7 @@ internal static class LegacyAutomaticMessageRules
         ImageId = message.OverlayImageId,
         Conditions = new() { Profiles = message.BroadcastProfileIds },
         Destinations = Destinations(AutomaticMessageDestinationKind.ProfileChats, message.ShowInOverlay),
+        PreserveLegacyChatComposition = true,
     };
 
     private static AutomaticMessageDestination[] Destinations(AutomaticMessageDestinationKind primary, bool overlay) =>

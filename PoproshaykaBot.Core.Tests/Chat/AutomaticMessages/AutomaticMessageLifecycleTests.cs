@@ -82,6 +82,7 @@ public sealed class AutomaticMessageLifecycleTests
     {
         using var directory = new TestProfile();
         var channel = new ChannelKey(StreamingPlatform.Twitch, "twitch");
+        var youtubeChannel = new ChannelKey(StreamingPlatform.YouTube, "education");
         var events = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var app = new SettingsManager(NullLogger<SettingsManager>.Instance, directory.PathFor("settings.json"));
         var rules = new AutomaticMessageStore(app, new PollsStore(filePath: directory.PathFor("polls.json")),
@@ -112,14 +113,29 @@ public sealed class AutomaticMessageLifecycleTests
         messenger.SendTrackedTo(Arg.Any<ChatOrigin>(), "Ссылка", ChatSendCategory.Greeting, Arg.Any<CommandResponseMark>())
             .Returns(new TrackedChatSend(ChatEnqueueResult.Queued, Task.FromResult(
                 new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent))));
+        var youtubePlatform = Substitute.For<IChatPlatform>();
+        youtubePlatform.Id.Returns(youtubeChannel.Platform);
+        youtubePlatform.IsEnabled.Returns(true);
+        youtubePlatform.IsConnected.Returns(true);
+        var youtubeMessenger = Substitute.For<IPlatformMessenger>();
+        youtubePlatform.Messenger.Returns(youtubeMessenger);
+        youtubeMessenger.SendTrackedTo(Arg.Any<ChatOrigin>(), "Ссылка", ChatSendCategory.Greeting, Arg.Any<CommandResponseMark>())
+            .Returns(new TrackedChatSend(ChatEnqueueResult.Queued, Task.FromResult(
+                new ChatAccountSendResult(ChatEnqueueResult.Queued, ChatDeliveryStatus.Sent))));
+        var youtube = Substitute.For<IYouTubeActiveBroadcastSource>();
+        youtube.GetActiveBroadcast(youtubeChannel).Returns(
+            new YouTubeBroadcastSummary("video-a", youtubeChannel.ChannelId, "Образование", "chat-a", "Live", DateTimeOffset.UnixEpoch));
         await using var overlay = new SseService(app, new ObsChatStore(events, filePath: directory.PathFor("overlay.json")),
             NullLogger<SseService>.Instance, new SseChannelOptions(), new SseClientRegistry(), new SseDropMetrics());
         var bindings = new PlatformChannelRegistry();
         bindings.SetBinding(new(channel, channel.ChannelId, "default", "default", 1));
-        var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([platform]), bindings,
-            new(filePath: directory.PathFor("channels.json")), new DefaultBroadcastPlatformTargetsProvider(),
+        bindings.SetBinding(new(youtubeChannel, youtubeChannel.ChannelId, "default", "default", 1));
+        var targets = Substitute.For<IBroadcastPlatformTargetsProvider>();
+        targets.GetTargetPlatforms(Arg.Any<Guid?>()).Returns(new HashSet<StreamingPlatform> { channel.Platform, youtubeChannel.Platform });
+        var dispatcher = new AutomaticMessageDispatcher(rules, new ChatPlatformRegistry([platform, youtubePlatform]), bindings,
+            new(filePath: directory.PathFor("channels.json")), targets,
             new(filePath: directory.PathFor("profiles.json")), events, overlay, TimeProvider.System,
-            NullLogger<AutomaticMessageDispatcher>.Instance);
+            NullLogger<AutomaticMessageDispatcher>.Instance, youtube);
         var reportedOverlays = 0;
         using var subscription = events.Subscribe<AutomaticMessageDelivered>(delivery =>
         {
@@ -142,6 +158,9 @@ public sealed class AutomaticMessageLifecycleTests
             Assert.That(Encoding.UTF8.GetString(response.ToArray()), Does.Contain(image));
         });
         messenger.Received(sendToChat ? 1 : 0).SendTrackedTo(Arg.Is<ChatOrigin>(origin => origin.Channel == channel), "Ссылка",
+            ChatSendCategory.Greeting, Arg.Is<CommandResponseMark>(mark => mark.Target == CommandResponseTarget.Chat && mark.Image == null));
+        youtubeMessenger.Received(sendToChat ? 1 : 0).SendTrackedTo(
+            Arg.Is<ChatOrigin>(origin => origin.Channel == youtubeChannel && origin.ChatId == "chat-a"), "Ссылка",
             ChatSendCategory.Greeting, Arg.Is<CommandResponseMark>(mark => mark.Target == CommandResponseTarget.Chat && mark.Image == null));
         await overlay.StopAsync();
     }

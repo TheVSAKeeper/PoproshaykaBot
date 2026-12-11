@@ -92,17 +92,30 @@ public sealed class AutomaticMessageDispatcher(
 
         var channels = rule.Destinations.SelectMany(destination =>
             ResolveChannels(destination, fact, rule.Unavailable == AutomaticMessageUnavailable.WaitForChat)).Distinct().ToArray();
+        var includesOverlay = rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.Overlay);
+        var overlayAfterTimerDelivery = includesOverlay && rule.PreserveLegacyChatComposition
+            && rule.Trigger == AutomaticMessageTrigger.Timer
+            && rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.ProfileChats)
+            && rule.Destinations.All(destination => destination.Kind is AutomaticMessageDestinationKind.ProfileChats or AutomaticMessageDestinationKind.Overlay);
+        var overlayPublished = 0;
+        Task PublishAfterChatAsync(string deliveredText) => Interlocked.Exchange(ref overlayPublished, 1) == 0
+            ? PublishOverlayAsync(rule, fact, deliveredText, timer: null)
+            : Task.CompletedTask;
+
         var mark = new CommandResponseMark($"automatic:{rule.Id:N}", CommandResponseTarget.Chat);
-        foreach (var channel in channels)
+        var routes = channels.Select(channel =>
         {
             var streamId = GetStreamId(channel, fact);
-            var origin = ResolveOrigin(channel, fact, streamId);
+            return (Channel: channel, StreamId: streamId, Origin: ResolveOrigin(channel, fact, streamId));
+        }).ToArray();
+        foreach (var (channel, streamId, origin) in routes)
+        {
             yield return SendAsync(new(rule, fact, channel, streamId, timer is null ? text : Render(channel.Platform),
-                    evt.SendCategory, mark, timer?.ChatResult), origin,
+                    evt.SendCategory, mark, timer?.ChatResult, overlayAfterTimerDelivery ? PublishAfterChatAsync : null), origin,
                 mayWait: rule.Unavailable == AutomaticMessageUnavailable.WaitForChat);
         }
 
-        if (rule.Destinations.Any(destination => destination.Kind == AutomaticMessageDestinationKind.Overlay)
+        if (includesOverlay && !overlayAfterTimerDelivery
             && (!string.IsNullOrWhiteSpace(text) || OverlayImageStore.IsId(rule.ImageId)))
         {
             yield return PublishOverlayAsync(rule, fact, text, timer);
@@ -139,7 +152,7 @@ public sealed class AutomaticMessageDispatcher(
                 yield return channel;
                 break;
             case AutomaticMessageDestinationKind.ProfileChats:
-                foreach (var id in profileTargets.GetTargetPlatforms())
+                foreach (var id in profileTargets.GetTargetPlatforms(fact.ProfileId))
                 {
                     if (GetSelectedChannel(id) is { } profileChannel)
                     {
@@ -290,6 +303,10 @@ public sealed class AutomaticMessageDispatcher(
         var (outcome, detail) = Describe(result);
         item.Result?.Invoke(item.Channel, result, false);
         await ReportAsync(item.Rule, item.Fact, item.Channel, label, outcome, detail).ConfigureAwait(false);
+        if (outcome == AutomaticMessageOutcome.Accepted && item.PublishOverlayAfterDelivery is { } publish)
+        {
+            await publish(item.Text).ConfigureAwait(false);
+        }
     }
 
     private Task PublishOverlayAsync(AutomaticMessageRule rule, AutomaticMessageFact fact, string text, TimerDispatch? timer)
@@ -342,7 +359,8 @@ public sealed class AutomaticMessageDispatcher(
     private sealed record PendingSend(
         AutomaticMessageRule Rule, AutomaticMessageFact Fact, ChannelKey Channel, string? StreamId,
         string Text, ChatSendCategory Category, CommandResponseMark Mark,
-        Action<ChannelKey, ChatAccountSendResult, bool>? Result);
+        Action<ChannelKey, ChatAccountSendResult, bool>? Result,
+        Func<string, Task>? PublishOverlayAfterDelivery);
 
     internal sealed record TimerDispatch(
         Func<StreamingPlatform?, IReadOnlyDictionary<string, string>> Values,
