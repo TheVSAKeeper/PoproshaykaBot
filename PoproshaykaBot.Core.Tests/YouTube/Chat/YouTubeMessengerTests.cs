@@ -118,6 +118,72 @@ public class YouTubeMessengerTests
         await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
     }
 
+    [TestCase(null, ChatDeliveryStatus.Sent)]
+    [TestCase(YouTubeApiErrorKind.LiveChatEnded, ChatDeliveryStatus.ChatUnavailable)]
+    [TestCase(YouTubeApiErrorKind.Forbidden, ChatDeliveryStatus.Rejected)]
+    [TestCase(YouTubeApiErrorKind.Transient, ChatDeliveryStatus.Unconfirmed)]
+    public async Task Addressed_send_uses_the_bound_chat_when_another_channel_is_selected(
+        YouTubeApiErrorKind? error, ChatDeliveryStatus expected)
+    {
+        var channel = new ChannelKey(StreamingPlatform.YouTube, "UCeducation");
+        var catalog = new ChannelCatalogStore(filePath: Path.Combine(_directory, "channels.json"));
+        catalog.Mutate(data => data.Channels.Add(new()
+        {
+            Platform = channel.Platform,
+            ChannelId = channel.ChannelId,
+            IsConfigured = true,
+            BotAccountId = "UCbot",
+            BotVerifiedSubjectId = "UCbot",
+            BotContextId = "education-bot",
+        }));
+        var accounts = new YouTubeAccountsStore(filePath: Path.Combine(_directory, "youtube-accounts.json"));
+        accounts.UpsertContext(PlatformAuthRole.Bot, "education-bot", "Education", new()
+        {
+            ChannelId = "UCbot",
+            AccessToken = "fixture-token",
+            StoredScopes = [YouTubeScopes.ForceSsl],
+        });
+        _broadcastSource.GetActiveBroadcast(channel).Returns(
+            new YouTubeBroadcastSummary("video-a", channel.ChannelId, "Education", "chat-a", "Live", _clock.GetUtcNow()));
+        _broadcastSource.CurrentBroadcast.Returns(
+            new YouTubeBroadcastSummary("video-b", "UCgame", "Games", "chat-b", "Live", _clock.GetUtcNow()));
+        var requests = new ConcurrentQueue<(string Chat, string? Context)>();
+        var client = new StubSendClient((chat, _, _, _) =>
+        {
+            requests.Enqueue((chat, PlatformAuthRequestOptions.CurrentContextId));
+            if (error is { } kind)
+            {
+                throw new YouTubeApiException(kind, "fixture");
+            }
+
+            return Task.FromResult(new YouTubeInsertMessageResult("sent-id", null));
+        });
+        var metrics = new ChatDeliveryMetrics();
+        using var messenger = CreateMessenger(client, accounts, metrics, catalog);
+        await messenger.StartAsync(new Progress<string>(), CancellationToken.None);
+
+        var unauthorized = messenger.SendTrackedTo(new(new ChannelKey(StreamingPlatform.YouTube, "UCunknown"), "unknown-chat"),
+            "https://youtube.com/@games", ChatSendCategory.EventNotification, null);
+        var stale = messenger.SendTrackedTo(new(channel, "previous-chat"), "https://youtube.com/@games",
+            ChatSendCategory.EventNotification, null);
+        var send = messenger.SendTrackedTo(new(channel, "chat-a"), "https://youtube.com/@games",
+            ChatSendCategory.EventNotification, null);
+        var delivery = await send.Delivery!.WaitAsync(TimeSpan.FromSeconds(5));
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(unauthorized.EnqueueResult, Is.EqualTo(ChatEnqueueResult.AuthorizationRequired));
+            Assert.That(stale.EnqueueResult, Is.EqualTo(ChatEnqueueResult.NotConnected));
+            Assert.That(delivery.DeliveryStatus, Is.EqualTo(expected));
+            Assert.That(requests, Is.EqualTo(new[] { ("chat-a", "education-bot") }));
+            Assert.That(metrics.Capture([StreamingPlatform.YouTube]).Single(),
+                Is.EqualTo(new ChatDeliveryCounts(StreamingPlatform.YouTube, 2, 1,
+                    expected == ChatDeliveryStatus.Sent ? 1 : 0, expected == ChatDeliveryStatus.Sent ? 0 : 1)));
+        }
+
+        await messenger.StopAsync(new Progress<string>(), CancellationToken.None);
+    }
+
     [TestCase(YouTubeApiErrorKind.Unauthorized, ChatDeliveryStatus.AuthorizationRequired)]
     [TestCase(YouTubeApiErrorKind.Forbidden, ChatDeliveryStatus.Rejected)]
     [TestCase(YouTubeApiErrorKind.Transient, ChatDeliveryStatus.Unconfirmed)]
@@ -611,8 +677,9 @@ public class YouTubeMessengerTests
         Assert.That(condition(), Is.True, "Ожидание завершения отправки с продвижением ManualTimeProvider истекло");
     }
 
-    private YouTubeMessenger CreateMessenger(IYouTubeLiveChatSendClient sendClient, YouTubeAccountsStore? accountsStore = null,
-        ChatDeliveryMetrics? metrics = null)
+    private YouTubeMessenger CreateMessenger(
+        IYouTubeLiveChatSendClient sendClient, YouTubeAccountsStore? accountsStore = null,
+        ChatDeliveryMetrics? metrics = null, ChannelCatalogStore? catalog = null)
     {
         return new YouTubeMessenger(
             sendClient,
@@ -624,7 +691,8 @@ public class YouTubeMessengerTests
             _clock,
             Microsoft.Extensions.Logging.Abstractions.NullLogger<YouTubeMessenger>.Instance,
             accountsStore: accountsStore,
-            deliveryMetrics: metrics);
+            deliveryMetrics: metrics,
+            channelCatalog: catalog);
     }
 
     private sealed class StubSendClient(

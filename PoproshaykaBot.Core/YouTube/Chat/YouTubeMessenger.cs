@@ -26,7 +26,8 @@ internal sealed class YouTubeMessenger(
     ILogger<YouTubeMessenger> logger,
     YouTubeSessionContext? sessionContext = null,
     YouTubeAccountsStore? accountsStore = null,
-    ChatDeliveryMetrics? deliveryMetrics = null)
+    ChatDeliveryMetrics? deliveryMetrics = null,
+    ChannelCatalogStore? channelCatalog = null)
     : IPlatformMessenger, IChatAccountMessenger, IHostedComponent, IDisposable
 {
     public const int QueueCapacity = 256;
@@ -198,6 +199,33 @@ internal sealed class YouTubeMessenger(
         return new(result, result == ChatEnqueueResult.Queued ? completion.Task : null);
     }
 
+    public TrackedChatSend SendTrackedTo(
+        ChatOrigin origin, string text, ChatSendCategory category, CommandResponseMark? commandResponse)
+    {
+        ArgumentNullException.ThrowIfNull(origin);
+        var sender = GetAddressedSender(origin.Channel);
+        if (sender is null || !CanSendAs(sender))
+        {
+            return new(Skip(ChatEnqueueResult.AuthorizationRequired));
+        }
+
+        var completion = new TaskCompletionSource<ChatAccountSendResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var result = Enqueue(text, commandResponse, category, origin, sender, null, completion, useChannelAddress: true);
+        return new(result, result == ChatEnqueueResult.Queued ? completion.Task : null);
+    }
+
+    private ChatSenderAccount? GetAddressedSender(ChannelKey key)
+    {
+        var channel = channelCatalog?.FindEntry(key);
+        var assignment = channel?.GetAccountAssignment(PlatformAuthRole.Bot);
+        if (channel is not { IsConfigured: true } || assignment is not { IsVerified: true } verified)
+        {
+            return null;
+        }
+
+        return new(verified.Account.AccountId, PlatformAuthRole.Bot, verified.ContextId);
+    }
+
     public async Task<ChatAccountSendResult> SendAsAsync(ChatSenderAccount account, string streamId, string text)
     {
         if (!CanSendAs(account))
@@ -240,7 +268,8 @@ internal sealed class YouTubeMessenger(
 
     private ChatEnqueueResult Enqueue(
         string text, CommandResponseMark? commandResponse, ChatSendCategory category, ChatOrigin? origin,
-        ChatSenderAccount? sender, string? expectedStreamId, TaskCompletionSource<ChatAccountSendResult>? completion = null)
+        ChatSenderAccount? sender, string? expectedStreamId, TaskCompletionSource<ChatAccountSendResult>? completion = null,
+        bool useChannelAddress = false)
     {
         var chunks = YouTubeMessageSplitter.Split(text);
 
@@ -255,7 +284,7 @@ internal sealed class YouTubeMessenger(
             return Skip(ChatEnqueueResult.ObserverMode);
         }
 
-        var broadcast = activeBroadcastSource.CurrentBroadcast;
+        var broadcast = GetBroadcast(useChannelAddress ? origin?.Channel : null);
         var liveChatId = origin?.ChatId ?? broadcast?.LiveChatId;
         var channelKey = origin?.Channel ?? ChannelKey.FromId(StreamingPlatform.YouTube, broadcast?.ChannelId);
 
@@ -292,7 +321,7 @@ internal sealed class YouTubeMessenger(
             ? ScheduledBroadcastTtl
             : CommandAndGreetingTtl;
         var item = new YouTubeSendItem(chunks, priority, commandResponse, liveChatId, pacificDate, nowUtc + ttl, channelKey,
-            origin, sender, completion);
+            origin, sender, completion, useChannelAddress);
 
         var accepted = deliveryMetrics?.TryAccept(StreamingPlatform.YouTube, channel.Writer, item)
             ?? channel.Writer.TryWrite(item);
@@ -700,7 +729,8 @@ internal sealed class YouTubeMessenger(
             return ChatDeliveryStatus.ObserverMode;
         }
 
-        if (item.Sender is { } sender && !CanSendAs(sender))
+        if (item.Sender is { } sender && (!CanSendAs(sender)
+            || item.UseChannelAddress && item.Channel is { } channel && GetAddressedSender(channel) != sender))
         {
             reason = "выбранная авторизация изменилась";
             return ChatDeliveryStatus.AuthorizationRequired;
@@ -722,7 +752,7 @@ internal sealed class YouTubeMessenger(
             return ChatDeliveryStatus.QuotaExhausted;
         }
 
-        var broadcast = activeBroadcastSource.CurrentBroadcast;
+        var broadcast = GetBroadcast(item.UseChannelAddress ? item.Channel : null);
 
         if (!string.Equals(broadcast?.LiveChatId, item.TargetLiveChatId, StringComparison.Ordinal)
             || item.Channel != ChannelKey.FromId(StreamingPlatform.YouTube, broadcast?.ChannelId)
@@ -735,6 +765,10 @@ internal sealed class YouTubeMessenger(
         reason = string.Empty;
         return ChatDeliveryStatus.None;
     }
+
+    private YouTubeBroadcastSummary? GetBroadcast(ChannelKey? channel) => channel is { } key
+        ? activeBroadcastSource.GetActiveBroadcast(key)
+        : activeBroadcastSource.CurrentBroadcast;
 
     private static bool IsAddressCurrent(ChatOrigin? origin, YouTubeBroadcastSummary? broadcast)
     {
@@ -782,5 +816,6 @@ internal sealed class YouTubeMessenger(
         ChannelKey? Channel,
         ChatOrigin? Origin,
         ChatSenderAccount? Sender,
-        TaskCompletionSource<ChatAccountSendResult>? Completion);
+        TaskCompletionSource<ChatAccountSendResult>? Completion,
+        bool UseChannelAddress);
 }

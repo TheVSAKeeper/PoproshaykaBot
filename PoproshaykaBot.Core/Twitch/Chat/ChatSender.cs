@@ -147,9 +147,16 @@ public sealed class ChatSender(
         return EnqueueWithDelivery(message, replyParentMessageId, commandResponse, null, origin).EnqueueResult;
     }
 
-    public TrackedChatSend EnqueueTracked(string message, CommandResponseMark? commandResponse = null)
+    public TrackedChatSend EnqueueTracked(string message, CommandResponseMark? commandResponse = null, ChatOrigin? origin = null)
     {
-        return EnqueueWithDelivery(message, null, commandResponse, null, null, trackDelivery: true);
+        var binding = channelRegistry?.GetBinding(StreamingPlatform.Twitch);
+        if (origin is not null && binding?.Key != origin.Channel)
+        {
+            return new(Skip(ChatEnqueueResult.NotConnected));
+        }
+
+        return EnqueueWithDelivery(message, null, commandResponse, null, origin, trackDelivery: true,
+            originBinding: origin is null ? null : binding);
     }
 
     public bool CanSendAs(ChatSenderAccount account)
@@ -184,10 +191,11 @@ public sealed class ChatSender(
 
     private TrackedChatSend EnqueueWithDelivery(
         string message, string? replyParentMessageId, CommandResponseMark? mark,
-        WhisperRoute? whisper, ChatOrigin? origin, AddressedSend? addressed = null, bool trackDelivery = false)
+        WhisperRoute? whisper, ChatOrigin? origin, AddressedSend? addressed = null, bool trackDelivery = false,
+        ActiveChannelBinding? originBinding = null)
     {
         List<Task<ChatDeliveryStatus>>? parts = trackDelivery || deliveryMetrics is not null ? [] : null;
-        var result = Enqueue(message, replyParentMessageId, mark, whisper, origin, parts, addressed);
+        var result = Enqueue(message, replyParentMessageId, mark, whisper, origin, parts, addressed, originBinding);
         if (result != ChatEnqueueResult.Queued)
         {
             return new(Skip(result));
@@ -240,7 +248,8 @@ public sealed class ChatSender(
         WhisperRoute? whisper,
         ChatOrigin? origin,
         List<Task<ChatDeliveryStatus>>? parts = null,
-        AddressedSend? addressed = null)
+        AddressedSend? addressed = null,
+        ActiveChannelBinding? originBinding = null)
     {
         if (string.IsNullOrWhiteSpace(message))
         {
@@ -276,7 +285,7 @@ public sealed class ChatSender(
                 parts!.Add(completion.Task);
             }
 
-            var item = new ChatSendItem(chunk, replyParentMessageId, target.Login, commandResponse, whisper, origin, completion, addressed);
+            var item = new ChatSendItem(chunk, replyParentMessageId, target.Login, commandResponse, whisper, origin, completion, addressed, originBinding);
 
             if (channel.Writer.TryWrite(item))
             {
@@ -454,7 +463,8 @@ public sealed class ChatSender(
                 return ChatDeliveryStatus.AuthorizationRequired;
             }
 
-            var contextId = addressed?.Account.ContextId ?? channelRegistry?.GetBinding(StreamingPlatform.Twitch)?.BotContextId;
+            var contextId = addressed?.Account.ContextId ?? item.OriginBinding?.BotContextId
+                ?? channelRegistry?.GetBinding(StreamingPlatform.Twitch)?.BotContextId;
             using var _ = PlatformAuthRequestOptions.UseContext(contextId, addressed?.Account.AccountId);
 
             var broadcasterId = addressed?.Binding.Key.ChannelId ?? item.Origin?.Channel.ChannelId ?? await broadcasterIdProvider.GetAsync(ct);
@@ -618,9 +628,11 @@ public sealed class ChatSender(
     private ChatDeliveryStatus? CheckDestination(ChatSendItem item)
     {
         var target = targetChannelProvider.Current;
+        var binding = channelRegistry?.GetBinding(StreamingPlatform.Twitch);
         if (target.IsSendingAllowed
             && (item.Origin?.IsCurrent ?? string.Equals(target.Login, item.TargetLogin, StringComparison.OrdinalIgnoreCase))
-            && (item.Addressed is null || item.Addressed.Binding == channelRegistry?.GetBinding(StreamingPlatform.Twitch)))
+            && (item.Addressed is null || item.Addressed.Binding == binding)
+            && (item.OriginBinding is null || item.OriginBinding == binding))
         {
             return null;
         }
@@ -638,7 +650,8 @@ public sealed class ChatSender(
         WhisperRoute? Whisper,
         ChatOrigin? Origin,
         TaskCompletionSource<ChatDeliveryStatus>? Completion,
-        AddressedSend? Addressed);
+        AddressedSend? Addressed,
+        ActiveChannelBinding? OriginBinding);
 
     private sealed record AddressedSend(ActiveChannelBinding Binding, ChatSenderAccount Account);
 
