@@ -101,7 +101,10 @@ internal static class ProcessTree
             .ToArray();
     }
 
-    public static Dictionary<int, int> SnapshotParentMap()
+    public static Dictionary<int, int> SnapshotParentMap() =>
+        BasicProcessSnapshot.TryRead() ?? SnapshotParentMapWithToolHelp();
+
+    internal static Dictionary<int, int> SnapshotParentMapWithToolHelp()
     {
         const uint Th32csSnapprocess = 0x00000002;
         const int ErrorNoMoreFiles = 18;

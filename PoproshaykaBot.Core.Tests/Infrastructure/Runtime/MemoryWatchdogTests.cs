@@ -31,9 +31,11 @@ public sealed class MemoryWatchdogTests
 
         try
         {
+            var actual = ProcessTree.SnapshotParentMap();
+            var fallback = ProcessTree.SnapshotParentMapWithToolHelp();
             var parents = new Dictionary<int, int>
             {
-                [child.Id] = Environment.ProcessId,
+                [child.Id] = actual[child.Id],
                 [Environment.ProcessId] = child.Id,
             };
             var direct = ProcessTree.TryReadPrivateBytes(child.SafeHandle);
@@ -42,6 +44,7 @@ public sealed class MemoryWatchdogTests
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(direct, Is.Positive);
+                Assert.That(fallback[child.Id], Is.EqualTo(Environment.ProcessId));
                 Assert.That(result.Name, Is.EqualTo(child.ProcessName));
                 Assert.That(result.Count, Is.EqualTo(1));
                 Assert.That(result.Bytes, Is.Positive);
