@@ -231,11 +231,6 @@ internal static class GalleryFixtures
 
         return () =>
         {
-            if (catalogStore is not null && previousCatalog is not null)
-            {
-                catalogStore.Save(previousCatalog);
-            }
-
             if (ytSettingsStore is not null && previousYtSettings is not null)
             {
                 ytSettingsStore.Save(previousYtSettings);
@@ -255,6 +250,12 @@ internal static class GalleryFixtures
             settingsManager.Current.Twitch.ClientSecret = previousTwClientSecret;
             settingsManager.Current.Twitch.RedirectUri = previousTwRedirectUri;
             settingsManager.Current.Twitch.Enabled = previousTwEnabled;
+
+            // Обработчик Changed сразу читает настройки и аккаунты для карточек обеих площадок.
+            if (catalogStore is not null && previousCatalog is not null)
+            {
+                catalogStore.Save(previousCatalog);
+            }
 
             page.Settings.ReloadDraft();
             page.Catalog?.Load();

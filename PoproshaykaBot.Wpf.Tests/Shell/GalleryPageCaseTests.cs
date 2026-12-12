@@ -1,6 +1,8 @@
 ﻿using KeepShell.Services.Modal;
 using KeepShell.Updates.Wpf;
+using Microsoft.Extensions.DependencyInjection;
 using PoproshaykaBot.Wpf.Bootstrap;
+using PoproshaykaBot.Wpf.Tests.Settings;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.ViewModels.Migration;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
@@ -12,6 +14,37 @@ public class GalleryPageCaseTests
 {
     [OneTimeSetUp]
     public void RegisterPackUris() => KeepShell.Testing.PackScheme.Ensure();
+
+    [Test]
+    public async Task При_возврате_каталога_карточки_сразу_читают_исходные_каналы_и_аккаунты()
+    {
+        await using var harness = new MultistreamSettingsTestSupport.TestHarness();
+        using var services = new ServiceCollection()
+            .AddSingleton(harness.Manager)
+            .AddSingleton(harness.CatalogStore)
+            .AddSingleton(harness.AccountsStore)
+            .AddSingleton(harness.YouTubeSettingsStore)
+            .AddSingleton(harness.YouTubeAccountsStore)
+            .BuildServiceProvider();
+        harness.Page.OnEnter();
+        harness.Status.SetPageOnScreen(true);
+
+        (string?, string?, string?, string?) ReadChannels() => (
+            harness.Manager.Current.Twitch.ClientId,
+            harness.AccountsStore.LoadBot().UserId,
+            harness.YouTubeSettingsStore.Load().Channel,
+            harness.YouTubeAccountsStore.LoadBroadcaster().ChannelId);
+
+        var original = ReadChannels();
+        var atCatalogChange = original;
+        harness.CatalogStore.Changed += (_, _) => atCatalogChange = ReadChannels();
+        var restore = GalleryFixtures.ApplyMultistreamCase(services, harness.Page, SectionKeys.MultistreamYouTubeError);
+        Assert.That(atCatalogChange, Is.Not.EqualTo(original));
+
+        restore();
+
+        Assert.That(atCatalogChange, Is.EqualTo(original), "Следующий кадр снимается до тика таймера карточек");
+    }
 
     [Test]
     public void Кейс_с_выбранной_строкой_распознаётся_только_у_своих_страниц()
