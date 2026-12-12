@@ -153,6 +153,29 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         }
     }
 
+    public IReadOnlyDictionary<ChannelKey, string> GetChannelNames()
+    {
+        var names = new Dictionary<ChannelKey, string>();
+        lock (_syncLock)
+        {
+            foreach (var broadcast in _state.Broadcasts)
+            {
+                foreach (var platform in broadcast.Platforms)
+                {
+                    if (!Enum.IsDefined(platform.Platform) || string.IsNullOrWhiteSpace(platform.ChannelId))
+                    {
+                        continue;
+                    }
+
+                    var key = new ChannelKey(platform.Platform, platform.ChannelId.Trim());
+                    names.TryAdd(key, string.IsNullOrWhiteSpace(platform.Channel) ? key.ChannelId : platform.Channel.Trim());
+                }
+            }
+        }
+
+        return names;
+    }
+
     public virtual BroadcastHistoryDocument Load()
     {
         lock (_syncLock)

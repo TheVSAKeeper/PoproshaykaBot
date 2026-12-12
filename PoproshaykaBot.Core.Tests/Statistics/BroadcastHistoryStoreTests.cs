@@ -88,6 +88,33 @@ public sealed partial class BroadcastHistoryStoreTests
     }
 
     [Test]
+    public void GetChannelNames_PreservesPlatformFirstNameAndHiddenChannels()
+    {
+        var first = CreateTwitchRecord("  Twitch name  ", 10);
+        first.Platforms[0].ChannelId = " 42 ";
+        first.IsHidden = true;
+        var same = CreateTwitchRecord("other", 12, first.StartedAt.AddDays(1));
+        same.Platforms[0].ChannelId = "42";
+        var youtube = CreateYouTubeOnlyRecord(" ", 25);
+        youtube.Platforms[0].ChannelId = "42";
+
+        Assert.That(_store.TryAppend(first), Is.True);
+        Assert.That(_store.TryAppend(same), Is.True);
+        Assert.That(_store.TryAppend(CreateTwitchRecord("no id", 5, first.StartedAt.AddDays(2))), Is.True);
+        var before = _store.GetChannelNames();
+        Assert.That(_store.TryAppend(youtube), Is.True);
+        var after = _store.GetChannelNames();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(before, Has.Count.EqualTo(1));
+            Assert.That(after, Has.Count.EqualTo(2));
+            Assert.That(after[new(StreamingPlatform.Twitch, "42")], Is.EqualTo("Twitch name"));
+            Assert.That(after[new(StreamingPlatform.YouTube, "42")], Is.EqualTo("42"));
+        }
+    }
+
+    [Test]
     public void TryAppend_PersistsSourceAndProjectsOnlyTwitchToSessionsFile()
     {
         var twitch = CreateTwitchRecord("tw-chan", 10);
