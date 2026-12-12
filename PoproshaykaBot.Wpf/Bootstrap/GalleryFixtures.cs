@@ -229,8 +229,21 @@ internal static class GalleryFixtures
         page.RefreshStepStates();
         ApplyStepAndState(page, caseKey);
 
+        Action? refreshPreview = null;
+        if (IsYouTubeMultiChannelCase(caseKey) && page.Catalog is { } catalog)
+        {
+            // За время подготовки кадра таймер может обновить карточки по данным отключённого мониторинга.
+            refreshPreview = () => ApplyYouTubeMultiChannelStatuses(catalog.VisibleChannels);
+            page.Status.ChannelStatesRefreshed += refreshPreview;
+        }
+
         return () =>
         {
+            if (refreshPreview is not null)
+            {
+                page.Status.ChannelStatesRefreshed -= refreshPreview;
+            }
+
             if (ytSettingsStore is not null && previousYtSettings is not null)
             {
                 ytSettingsStore.Save(previousYtSettings);
@@ -322,8 +335,11 @@ internal static class GalleryFixtures
     private static bool IsYouTubeCase(string caseKey) =>
         string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep1, StringComparison.OrdinalIgnoreCase)
         || string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep2, StringComparison.OrdinalIgnoreCase)
-        || string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep3Multi, StringComparison.OrdinalIgnoreCase)
         || string.Equals(caseKey, SectionKeys.MultistreamYouTubeSettings, StringComparison.OrdinalIgnoreCase)
+        || IsYouTubeMultiChannelCase(caseKey);
+
+    private static bool IsYouTubeMultiChannelCase(string caseKey) =>
+        string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep3Multi, StringComparison.OrdinalIgnoreCase)
         || string.Equals(caseKey, SectionKeys.MultistreamYouTubeError, StringComparison.OrdinalIgnoreCase);
 
     private static void SeedPlatformStores(
@@ -407,9 +423,6 @@ internal static class GalleryFixtures
             return;
         }
 
-        var isMultiYouTube = string.Equals(caseKey, SectionKeys.MultistreamYouTubeStep3Multi, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(caseKey, SectionKeys.MultistreamYouTubeError, StringComparison.OrdinalIgnoreCase);
-
         var channels = new List<ChannelCatalogEntry>
         {
             new()
@@ -440,7 +453,7 @@ internal static class GalleryFixtures
             },
         };
 
-        if (isMultiYouTube)
+        if (IsYouTubeMultiChannelCase(caseKey))
         {
             channels.Add(new()
             {

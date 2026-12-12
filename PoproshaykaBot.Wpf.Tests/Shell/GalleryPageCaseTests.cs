@@ -19,13 +19,7 @@ public class GalleryPageCaseTests
     public async Task При_возврате_каталога_карточки_сразу_читают_исходные_каналы_и_аккаунты()
     {
         await using var harness = new MultistreamSettingsTestSupport.TestHarness();
-        using var services = new ServiceCollection()
-            .AddSingleton(harness.Manager)
-            .AddSingleton(harness.CatalogStore)
-            .AddSingleton(harness.AccountsStore)
-            .AddSingleton(harness.YouTubeSettingsStore)
-            .AddSingleton(harness.YouTubeAccountsStore)
-            .BuildServiceProvider();
+        using var services = CreateServices(harness);
         harness.Page.OnEnter();
         harness.Status.SetPageOnScreen(true);
 
@@ -45,6 +39,38 @@ public class GalleryPageCaseTests
 
         Assert.That(atCatalogChange, Is.EqualTo(original), "Следующий кадр снимается до тика таймера карточек");
     }
+
+    [TestCase(SectionKeys.MultistreamYouTubeError)]
+    [TestCase(SectionKeys.MultistreamYouTubeStep3Multi)]
+    public async Task Статусы_каналов_сохраняются_при_обновлении_только_в_своём_кадре(string key)
+    {
+        await using var harness = new MultistreamSettingsTestSupport.TestHarness();
+        using var services = CreateServices(harness);
+        harness.Page.OnEnter();
+        harness.Status.SetPageOnScreen(true);
+        var timer = harness.Dispatcher.Timers.Single(t => t.IsRunning);
+        var restore = GalleryFixtures.ApplyMultistreamCase(services, harness.Page, key);
+        var expected = harness.Catalog.VisibleChannels.Select(c => c.RuntimeStatus).ToArray();
+        Assert.That(expected.Select(s => s.BroadcastText), Does.Contain("В эфире · 3 зр."));
+
+        timer.Tick();
+
+        Assert.That(harness.Catalog.VisibleChannels.Select(c => c.RuntimeStatus), Is.EqualTo(expected));
+        restore();
+        var restoreNext = GalleryFixtures.ApplyMultistreamCase(services, harness.Page, SectionKeys.MultistreamYouTubeStep2);
+        timer.Tick();
+        Assert.That(harness.Catalog.VisibleChannels.Single().RuntimeStatus, Is.Not.EqualTo(expected[0]));
+        restoreNext();
+    }
+
+    private static ServiceProvider CreateServices(MultistreamSettingsTestSupport.TestHarness harness) =>
+        new ServiceCollection()
+            .AddSingleton(harness.Manager)
+            .AddSingleton(harness.CatalogStore)
+            .AddSingleton(harness.AccountsStore)
+            .AddSingleton(harness.YouTubeSettingsStore)
+            .AddSingleton(harness.YouTubeAccountsStore)
+            .BuildServiceProvider();
 
     [Test]
     public void Кейс_с_выбранной_строкой_распознаётся_только_у_своих_страниц()
