@@ -400,6 +400,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             return false;
         }
 
+        await _streamHistoryPage.FinishHistoryWritesAsync();
         await UpdateBanner.CancelInstallAsync();
 
         if (_updateSettings is not null)

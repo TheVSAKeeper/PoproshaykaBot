@@ -608,13 +608,41 @@ public class StreamHistoryPageTests
     }
 
     [Test]
-    public void Стрим_убирается_из_статистики_и_возвращается_обратно()
+    public async Task Отказ_записи_оставляет_строку_и_разрешает_повтор()
     {
-        var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        using var page = Create(new MemorySettings(), Session(0, "Music"));
+        await page.BoxArtLoading;
+        var row = page.Sessions.Single();
+        var blocked = Directory.GetFiles(_directory, "*.broadcasts.json").Single() + ".tmp";
+        Directory.CreateDirectory(blocked);
+
+        await page.SetSessionHiddenCommand.ExecuteAsync(row);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Notice, Does.Contain("не удалось убрать"));
+            Assert.That(page.Sessions.Single(), Is.SameAs(row));
+            Assert.That(_store.Load().Broadcasts.Single().IsHidden, Is.False);
+            Assert.That(page.SetSessionHiddenCommand.CanExecute(row), Is.True);
+        }
+
+        Directory.Delete(blocked);
+        await page.SetSessionHiddenCommand.ExecuteAsync(row);
+        await page.BoxArtLoading;
+        Assert.That(page.IsEverythingHidden, Is.True);
+        Assert.That(page.Notice, Is.Null);
+    }
+
+    [Test]
+    public async Task Стрим_убирается_из_статистики_и_возвращается_обратно()
+    {
+        using var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        await page.BoxArtLoading;
 
         var target = page.Sessions.First(row => row.Source.Game == "Minecraft");
 
-        page.SetSessionHiddenCommand.Execute(target);
+        await page.SetSessionHiddenCommand.ExecuteAsync(target);
+        await page.BoxArtLoading;
 
         var afterHide = _store.Load().Broadcasts.Single(session => session.Id == target.Source.Id);
 
@@ -627,10 +655,12 @@ public class StreamHistoryPageTests
         }
 
         page.ShowHidden = true;
+        await page.BoxArtLoading;
 
         var hiddenRow = page.Sessions.Single(row => row.IsHidden);
 
-        page.SetSessionHiddenCommand.Execute(hiddenRow);
+        await page.SetSessionHiddenCommand.ExecuteAsync(hiddenRow);
+        await page.BoxArtLoading;
 
         var afterRestore = _store.Load().Broadcasts.Single(session => session.Id == target.Source.Id);
 
@@ -705,17 +735,20 @@ public class StreamHistoryPageTests
 
     [TestCase(false)]
     [TestCase(true)]
-    public void Фильтр_без_единой_строки_сбрасывается_за_один_пересчёт(bool selectPlatform)
+    public async Task Фильтр_без_единой_строки_сбрасывается_за_один_пересчёт(bool selectPlatform)
     {
-        var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        using var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        await page.BoxArtLoading;
         if (selectPlatform)
         {
             page.SelectedPlatformFilter = page.PlatformOptions.Single(option => option.Platform == StreamingPlatform.Twitch);
+            await page.BoxArtLoading;
         }
 
         page.TrySelectAt(0);
         page.FilterByGameCommand.Execute(page.Segments[0]);
-        page.SetSessionHiddenCommand.Execute(page.Sessions.Single());
+        await page.BoxArtLoading;
+        await page.SetSessionHiddenCommand.ExecuteAsync(page.Sessions.Single());
 
         using (Assert.EnterMultipleScope())
         {
@@ -729,6 +762,7 @@ public class StreamHistoryPageTests
         var updates = 0;
         page.Sessions.CollectionChanged += (_, _) => updates++;
         page.ClearAllFiltersCommand.Execute(null);
+        await page.BoxArtLoading;
 
         using (Assert.EnterMultipleScope())
         {

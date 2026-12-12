@@ -1204,17 +1204,6 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         viewModel.FilterByGameCommand.Execute(segment);
     }
 
-    private void OnSessionHiddenClick(object sender, RoutedEventArgs e)
-    {
-        if (sender is not MenuItem { DataContext: StreamSessionRowViewModel row }
-            || DataContext is not StreamHistoryPageViewModel viewModel)
-        {
-            return;
-        }
-
-        viewModel.SetSessionHiddenCommand.Execute(row);
-    }
-
     private void OnCopySessionCanExecute(object sender, CanExecuteRoutedEventArgs e)
     {
         e.CanExecute = ResolveSessionRow(e.Parameter) is not null;

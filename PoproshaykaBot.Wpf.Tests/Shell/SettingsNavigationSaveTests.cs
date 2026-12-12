@@ -39,6 +39,45 @@ public sealed class SettingsNavigationSaveTests
     [OneTimeSetUp]
     public void RegisterPackUris() => PackScheme.Ensure();
 
+    [Test]
+    public async Task Close_waits_for_the_stream_history_write_without_blocking_the_caller()
+    {
+        using var release = new ManualResetEventSlim();
+        var entered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var caller = Environment.CurrentManagedThreadId;
+        await using var harness = new Harness(historyFactory: root => new SlowHistory(root, caller, entered, release));
+        var page = harness.History;
+        await page.BoxArtLoading;
+        var row = page.Sessions.Single();
+        var command = page.SetSessionHiddenCommand;
+        harness.Settings.Dirty = true;
+        harness.Prompt.Answer = UnsavedChangesDecision.Stay;
+        Assert.That(await harness.Shell.RequestCloseAsync(), Is.False);
+        Assert.That(command.CanExecute(row), Is.True);
+        harness.Prompt.Answer = UnsavedChangesDecision.Discard;
+
+        var saving = command.ExecuteAsync(row);
+        Task<bool> close;
+        try
+        {
+            Assert.That(await entered.Task, Is.Not.EqualTo(caller));
+            Assert.That(command.CanExecute(row), Is.False);
+            Assert.That(command.ExecuteAsync(row), Is.SameAs(saving));
+            page.RefreshCommand.Execute(null);
+            close = harness.Shell.RequestCloseAsync();
+            Assert.That(close.IsCompleted, Is.False);
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        Assert.That(await close, Is.True);
+        Assert.That(saving.IsCompletedSuccessfully, Is.True);
+        Assert.That(command.CanExecute(row), Is.False);
+        Assert.That(page.HiddenCount, Is.EqualTo(1));
+    }
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task Pending_save_preserves_the_draft_and_the_confirmed_destination(bool saveOnLeave)
@@ -365,6 +404,42 @@ public sealed class SettingsNavigationSaveTests
         });
     }
 
+    private sealed class SlowHistory : BroadcastHistoryStore
+    {
+        private readonly int _caller;
+        private readonly TaskCompletionSource<int> _entered;
+        private readonly ManualResetEventSlim _release;
+
+        public SlowHistory(string root, int caller, TaskCompletionSource<int> entered, ManualResetEventSlim release)
+            : base(null, Path.Combine(root, "broadcasts.json"), Path.Combine(root, "sessions.json"))
+        {
+            _caller = caller;
+            _entered = entered;
+            _release = release;
+            var start = DateTimeOffset.UtcNow.AddHours(-1);
+            TryAppend(BroadcastRecord.FromTwitchSession(new()
+            {
+                StartedAt = start,
+                EndedAt = start.AddHours(1),
+                Channel = "channel",
+                Game = "Music",
+            }));
+        }
+
+        public override bool TrySetHidden(Guid id, bool isHidden)
+        {
+            var thread = Environment.CurrentManagedThreadId;
+            _entered.SetResult(thread);
+            if (thread == _caller)
+            {
+                return false;
+            }
+
+            _release.Wait();
+            return base.TrySetHidden(id, isHidden);
+        }
+    }
+
     private sealed class Harness : IAsyncDisposable
     {
         private readonly DirectoryInfo _root = Directory.CreateTempSubdirectory("poproshayka-settings-navigation-");
@@ -376,7 +451,7 @@ public sealed class SettingsNavigationSaveTests
         private readonly UpdateBannerViewModel _update;
         private readonly OnboardingBannerViewModel _onboarding;
 
-        public Harness(bool includeMultistreamContributors = false)
+        public Harness(bool includeMultistreamContributors = false, Func<string, BroadcastHistoryStore>? historyFactory = null)
         {
             Bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
             var bus = Bus;
@@ -444,7 +519,8 @@ public sealed class SettingsNavigationSaveTests
                 isHeadlessProvider: static () => true);
             var layout = new DashboardLayoutStore(filePath: Path.Combine(_root.FullName, "layout.json"));
             _overview = new([_tile, _chatTile], new DashboardLayoutCoordinator(layout), TimeProvider.System);
-            var history = new BroadcastHistoryStore(null, Path.Combine(_root.FullName, "broadcasts.json"), Path.Combine(_root.FullName, "sessions.json"));
+            var history = historyFactory?.Invoke(_root.FullName)
+                ?? new BroadcastHistoryStore(null, Path.Combine(_root.FullName, "broadcasts.json"), Path.Combine(_root.FullName, "sessions.json"));
             var boxArt = new GameBoxArtProvider(new FakeBoxArtCache(), NullLogger<GameBoxArtProvider>.Instance);
             _history = new(history, new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance), store, boxArt, bus);
             _update = new(
@@ -477,6 +553,7 @@ public sealed class SettingsNavigationSaveTests
         public SettingsPageViewModel Settings { get; }
         public MultistreamPageViewModel Multistream { get; }
         public ChatDisplayTileViewModel ChatTile => _chatTile;
+        public StreamHistoryPageViewModel History => _history;
         public ShellViewModel Shell { get; }
 
         public async ValueTask DisposeAsync()

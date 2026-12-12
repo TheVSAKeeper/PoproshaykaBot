@@ -1066,7 +1066,11 @@ public class StreamHistoryTrendGeometryTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(first.DataContext, Is.SameAs(firstRow.DataContext), "Обработчик берёт строку из DataContext пункта меню");
+            Assert.That(first.DataContext, Is.SameAs(firstRow.DataContext));
+            Assert.That(first.Command, Is.SameAs(page.SetSessionHiddenCommand));
+            Assert.That(first.Parameter, Is.SameAs(firstRow.DataContext));
+            Assert.That(second.Command, Is.SameAs(page.SetSessionHiddenCommand));
+            Assert.That(second.Parameter, Is.SameAs(secondRow.DataContext));
             Assert.That(first.Header, Is.EqualTo(((StreamSessionRowViewModel)firstRow.DataContext).HiddenMenuCaption));
             Assert.That(second.DataContext, Is.SameAs(secondRow.DataContext), "Меню общее на все строки – оно обязано смотреть на ту, над которой открыто");
             Assert.That(segment.DataContext, Is.SameAs(segmentRow.DataContext));
@@ -1154,7 +1158,7 @@ public class StreamHistoryTrendGeometryTests
             new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance));
     }
 
-    private static (object? DataContext, object? Header) MenuItemState(FrameworkElement owner, int index = 0)
+    private static (object? DataContext, object? Header, object? Command, object? Parameter) MenuItemState(FrameworkElement owner, int index = 0)
     {
         var menu = ContextMenuService.GetContextMenu(owner)
             ?? throw new InvalidOperationException("У строки нет контекстного меню");
@@ -1167,7 +1171,7 @@ public class StreamHistoryTrendGeometryTests
             var item = (MenuItem)menu.Items[index];
             item.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
-            return (item.DataContext, item.Header);
+            return (item.DataContext, item.Header, item.Command, item.CommandParameter);
         }
         finally
         {

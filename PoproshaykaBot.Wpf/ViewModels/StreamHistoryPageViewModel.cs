@@ -82,6 +82,9 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private CancellationTokenSource? _boxArtCancellation;
     private Task _boxArtLoading = Task.CompletedTask;
+    private Task _visibilityChange = Task.CompletedTask;
+    private bool _refreshAfterSave;
+    private bool _closing;
     private bool _isHydrated;
     private bool _isDisposed;
 
@@ -819,28 +822,44 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         RebuildView();
     }
 
-    [RelayCommand]
-    private void SetSessionHidden(StreamSessionRowViewModel? row)
+    internal Task FinishHistoryWritesAsync()
     {
-        if (row is null)
+        _closing = true;
+        SetSessionHiddenCommand.NotifyCanExecuteChanged();
+        return _visibilityChange;
+    }
+
+    private bool CanSetSessionHidden() => !_closing && !_isDisposed;
+
+    [RelayCommand(CanExecute = nameof(CanSetSessionHidden))]
+    private Task SetSessionHiddenAsync(StreamSessionRowViewModel? row)
+    {
+        if (row is null || !CanSetSessionHidden() || !_visibilityChange.IsCompleted)
+        {
+            return _visibilityChange;
+        }
+
+        _visibilityChange = SaveVisibilityAsync(row.Source.Id, !row.IsHidden);
+        return _visibilityChange;
+    }
+
+    private async Task SaveVisibilityAsync(Guid id, bool hide)
+    {
+        var saved = await Task.Run(() => _historyStore.TrySetHidden(id, hide));
+        if (_isDisposed)
         {
             return;
         }
 
-        var hide = !row.IsHidden;
+        Notice = saved ? null : hide
+            ? "Стрим не удалось убрать из статистики. История осталась прежней, подробности в журнале."
+            : "Стрим не удалось вернуть в статистику. История осталась прежней, подробности в журнале.";
 
-        if (!_historyStore.TrySetHidden(row.Source.Id, hide))
+        if (saved || _refreshAfterSave)
         {
-            Notice = hide
-                ? "Стрим не удалось убрать из статистики. История осталась прежней, подробности в журнале."
-                : "Стрим не удалось вернуть в статистику. История осталась прежней, подробности в журнале.";
-
-            return;
+            _refreshAfterSave = false;
+            ReloadHistory();
         }
-
-        Notice = null;
-
-        Refresh();
     }
 
     [RelayCommand]
@@ -918,6 +937,18 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     [RelayCommand]
     private void Refresh()
     {
+        // Чтение истории ждёт ту же блокировку, что и запись обоих файлов.
+        if (!_visibilityChange.IsCompleted)
+        {
+            _refreshAfterSave = true;
+            return;
+        }
+
+        ReloadHistory();
+    }
+
+    private void ReloadHistory()
+    {
         _isHydrated = true;
         var history = _historyStore.Load();
 
@@ -925,7 +956,11 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
         foreach (var record in history.Broadcasts.OrderByDescending(record => record.StartedAt))
         {
-            _allSessions.Add(new(record) { BoxArt = _boxArt.For(record.Game) });
+            _allSessions.Add(new(record)
+            {
+                BoxArt = _boxArt.For(record.Game),
+                SetHiddenCommand = SetSessionHiddenCommand,
+            });
         }
 
         RebuildView();
@@ -1498,6 +1533,8 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
     public int AverageViewers => Source.AverageViewers;
 
     public GameBoxArtViewModel BoxArt { get; init; } = GameBoxArtViewModel.None;
+
+    public ICommand? SetHiddenCommand { get; init; }
 
     public string HiddenMenuCaption => IsHidden ? "Вернуть в статистику" : "Убрать из статистики";
 
