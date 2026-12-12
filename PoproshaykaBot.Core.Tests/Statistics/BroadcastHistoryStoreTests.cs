@@ -259,7 +259,13 @@ public sealed partial class BroadcastHistoryStoreTests
         Assert.That(store.Load().Broadcasts, Is.Empty);
         Assert.That(store.SourceReadState, Is.EqualTo(FileReadState.Failed));
         Assert.That(Directory.GetFiles(_directory, "broadcasts.invalid-*"), Has.Length.EqualTo(1));
-        Assert.That(store.TryAppend(CreateTwitchRecord("chan", 5)), Is.False);
+        var record = CreateTwitchRecord("chan", 5);
+        var before = store.RecordsVersion;
+        Assert.That(store.TryAppend(record), Is.False);
+        Assert.That(store.RecordsVersion, Is.GreaterThan(before));
+        var appended = store.RecordsVersion;
+        Assert.That(store.TrySetHidden(record.Id, true), Is.True);
+        Assert.That(store.RecordsVersion, Is.GreaterThan(appended));
         Assert.That(File.ReadAllText(_broadcastsPath), Is.EqualTo("{ это невалидный json"));
     }
 
@@ -308,9 +314,13 @@ public sealed partial class BroadcastHistoryStoreTests
         Assert.That(reloaded.LoadVisible().Broadcasts, Is.Empty);
         Assert.That(reloaded.LoadSessionsProjection().Sessions.Single().IsHidden, Is.True);
 
+        var version = reloaded.RecordsVersion;
+        Assert.That(reloaded.TrySetHidden(record.Id, true), Is.True);
+        Assert.That(reloaded.RecordsVersion, Is.EqualTo(version));
         Directory.CreateDirectory(_broadcastsPath + ".tmp");
         Assert.That(reloaded.TrySetHidden(record.Id, false), Is.False);
         Assert.That(reloaded.Load().Broadcasts.Single().IsHidden, Is.True);
+        Assert.That(reloaded.RecordsVersion, Is.EqualTo(version));
     }
 
     [Test]

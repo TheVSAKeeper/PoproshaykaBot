@@ -37,6 +37,7 @@ public class StreamHistoryPageTests
 
     private string _directory = null!;
     private BroadcastHistoryStore _store = null!;
+    private UserStatisticsRepository _users = null!;
 
     [OneTimeSetUp]
     public void EnsureApplication()
@@ -416,6 +417,48 @@ public class StreamHistoryPageTests
             Assert.That(page.Chatters[0].CanOpen, Is.False);
             Assert.That(page.Chatters[0].Hint, Does.Contain("нет"));
             Assert.That(requested, Is.Empty);
+        }
+
+        _users.TrackMessage(page.Chatters[0].Key, "Новый участник");
+        page.RefreshCommand.Execute(null);
+        Assert.That(page.Chatters[0].CanOpen, Is.True);
+    }
+
+    [Test]
+    public void Перечитать_сохраняет_строки_и_подхватывает_скрытие_и_новые_эфиры()
+    {
+        using var page = Create(new MemorySettings(), Session(0, "One"), Session(1, "Two"));
+        page.TrySelectAt(0);
+        page.ShowHidden = true;
+        var selected = page.Sessions[0];
+        var other = page.Sessions[1];
+        var changes = 0;
+        page.SortedSessions.CollectionChanged += (_, _) => changes++;
+        page.Trend.CollectionChanged += (_, _) => changes++;
+
+        page.RefreshCommand.Execute(null);
+        Assert.That(changes, Is.Zero);
+
+        Assert.That(_store.TrySetHidden(other.Source.Id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.Sessions[1].IsHidden, Is.True);
+            Assert.That(other.IsHidden, Is.False);
+            Assert.That(page.ShowDetailDeltas, Is.False);
+            Assert.That(page.Trend.Single().Row, Is.SameAs(selected));
+        }
+
+        Assert.That(_store.TryAppend(Session(2, "Three")), Is.True);
+        page.RefreshCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Sessions, Has.Count.EqualTo(3));
+            Assert.That(page.Sessions[0].Source.Game, Is.EqualTo("Three"));
+            Assert.That(page.SelectedRow!.Source.Id, Is.EqualTo(selected.Source.Id));
+            Assert.That(page.HiddenCount, Is.EqualTo(1));
+            Assert.That(page.ShowDetailDeltas, Is.True);
         }
     }
 
@@ -880,6 +923,7 @@ public class StreamHistoryPageTests
         _store = store;
 
         var users = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        _users = users;
         users.SeedPlatform(StreamingPlatform.Twitch, [new() { UserId = "42", Name = "qp_illson" }]);
         users.SeedPlatform(StreamingPlatform.YouTube, [new() { UserId = "42", Name = "YouTube Viewer" }]);
 

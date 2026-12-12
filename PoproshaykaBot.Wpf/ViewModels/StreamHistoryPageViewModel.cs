@@ -75,7 +75,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     private readonly ChannelCatalogStore? _channelCatalog;
     private readonly IChatPlatformRegistry? _platformRegistry;
     private readonly List<IDisposable> _subs = [];
-    private readonly List<StreamSessionRowViewModel> _allSessions = [];
+    private List<StreamSessionRowViewModel> _allSessions = [];
     private readonly List<StreamSessionRowViewModel> _visibleSessions = [];
     private readonly RangeObservableCollection<StreamSessionRowViewModel> _sessions = [];
     private readonly ObservableCollection<StreamSessionRowViewModel> _sortedSessions = [];
@@ -85,7 +85,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     private Task _visibilityChange = Task.CompletedTask;
     private bool _refreshAfterSave;
     private bool _closing;
-    private bool _isHydrated;
+    private long? _historyVersion;
     private bool _isDisposed;
 
     private double _averageMessages;
@@ -905,7 +905,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private void EnsureHydrated()
     {
-        if (_isHydrated || _isDisposed)
+        if (_historyVersion.HasValue || _isDisposed)
         {
             return;
         }
@@ -920,12 +920,17 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
             return;
         }
 
-        if (!_isHydrated)
+        if (!_historyVersion.HasValue)
         {
             EnsureHydrated();
             return;
         }
 
+        RefreshSelectedChatters();
+    }
+
+    private void RefreshSelectedChatters()
+    {
         if (SelectedRow is { } selected)
         {
             Chatters.SyncTo(BuildChatters(selected.Source));
@@ -949,21 +954,50 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private void ReloadHistory()
     {
-        _isHydrated = true;
-        var history = _historyStore.Load();
+        var selected = SelectedRow;
+        var version = _historyStore.RecordsVersion;
 
-        _allSessions.Clear();
-
-        foreach (var record in history.Broadcasts.OrderByDescending(record => record.StartedAt))
+        if (_historyVersion == version)
         {
-            _allSessions.Add(new(record)
-            {
-                BoxArt = _boxArt.For(record.Game),
-                SetHiddenCommand = SetSessionHiddenCommand,
-            });
+            UpdateSummary();
+            RefreshBoxArt();
+        }
+        else
+        {
+            _allSessions = _historyStore.Load().Broadcasts
+                .OrderByDescending(record => record.StartedAt)
+                .Select(GetOrCreateRow)
+                .ToList();
+
+            _historyVersion = version;
+            RebuildView();
         }
 
-        RebuildView();
+        // Имена каналов и карточки зрителей обновляются независимо от истории.
+        if (selected is not null && ReferenceEquals(selected, SelectedRow))
+        {
+            RefreshSelectedChatters();
+            UpdateDetails(selected);
+        }
+    }
+
+    private StreamSessionRowViewModel GetOrCreateRow(BroadcastRecord record, int index)
+    {
+        // После открытия истории у уже записанного эфира меняется только видимость.
+        if (index < _allSessions.Count)
+        {
+            var previous = _allSessions[index];
+            if (previous.Source.Id == record.Id && previous.IsHidden == record.IsHidden)
+            {
+                return previous;
+            }
+        }
+
+        return new(record)
+        {
+            BoxArt = _boxArt.For(record.Game),
+            SetHiddenCommand = SetSessionHiddenCommand,
+        };
     }
 
     private static StreamTrendMetric NormalizeMetric(StreamTrendMetric metric)

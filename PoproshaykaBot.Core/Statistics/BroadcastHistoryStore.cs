@@ -16,6 +16,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     private readonly Lock _syncLock = new();
 
     private BroadcastHistoryDocument _state = new();
+    private long _recordsVersion;
     private HashSet<Guid> _persistedSourceIds = [];
     private List<StreamSessionRecord> _lastPersistedProjection = [];
 
@@ -97,6 +98,19 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     }
 
     public bool IsLoaded => CanWriteSource;
+
+    // Меняется при добавлении эфира или смене видимости, включая изменения только в памяти.
+    // Повторная запись тех же данных и обслуживание проекции версию не меняют.
+    public long RecordsVersion
+    {
+        get
+        {
+            lock (_syncLock)
+            {
+                return _recordsVersion;
+            }
+        }
+    }
 
     public bool HasPendingFlush
     {
@@ -307,6 +321,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             var stored = JsonStoreClone.DeepClone(record);
             stored.EnsureSegments();
             _state.Broadcasts.Add(stored);
+            _recordsVersion++;
             _sourceDirty = true;
             _projectionDirty = stored.TryProjectToTwitchSession(out _) || _projectionDirty;
 
@@ -366,6 +381,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
 
             if (!_canWriteSource)
             {
+                _recordsVersion++;
                 _logger?.LogWarning(
                     "BroadcastHistoryStore: нет права записи {FilePath}, скрытие эфира {BroadcastId} применено только в памяти",
                     _broadcastsPath,
@@ -382,6 +398,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 return false;
             }
 
+            _recordsVersion++;
             if (_projectionDirty && _canWriteProjection)
             {
                 TrySaveProjectionLocked();
