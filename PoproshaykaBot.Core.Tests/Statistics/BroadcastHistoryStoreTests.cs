@@ -163,6 +163,63 @@ public sealed partial class BroadcastHistoryStoreTests
         }
     }
 
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Load_IsolatesNestedHistoryAndPreservesSourceFields(bool visibleOnly)
+    {
+        var record = CreateYouTubeOnlyRecord("live", 45);
+        var platform = record.Platforms[0];
+        platform.ChannelId = "video";
+        platform.StreamId = "session";
+        platform.ProjectionSessionId = Guid.NewGuid();
+        platform.MergedStartedAts = [record.StartedAt.AddMinutes(2)];
+        platform.TrackedIntervals = [new() { StartedAt = record.StartedAt, EndedAt = record.EndedAt }, null!];
+        record.MergedBroadcastIds = [Guid.NewGuid()];
+        var hidden = CreateTwitchRecord("hidden", 29);
+        hidden.IsHidden = true;
+        Assert.That(_store.TryAppend(record), Is.True);
+        Assert.That(_store.TryAppend(hidden), Is.True);
+
+        var snapshot = visibleOnly ? _store.LoadVisible() : _store.Load();
+        Assert.That(snapshot.Broadcasts, Has.Count.EqualTo(visibleOnly ? 1 : 2));
+        var copy = snapshot.Broadcasts.Single(b => b.Id == record.Id);
+        var expected = JsonSerializer.Serialize(record);
+        Assert.That(JsonSerializer.Serialize(copy), Is.EqualTo(expected));
+
+        var channel = copy.Platforms[0];
+        channel.Chatters[0].DisplayName = "edited";
+        channel.Segments[0].MessageCount++;
+        channel.TrackedIntervals![0].StartedAt = DateTimeOffset.MinValue;
+        channel.MergedStartedAts!.Clear();
+        channel.Channel = "edited";
+        copy.MergedBroadcastIds!.Clear();
+        copy.ViewerSeries!.Clear();
+        copy.Platforms.Clear();
+        snapshot.Broadcasts.Clear();
+
+        var reloaded = _store.Load();
+        Assert.That(reloaded.Broadcasts, Has.Count.EqualTo(2));
+        Assert.That(JsonSerializer.Serialize(reloaded.Broadcasts.Single(b => b.Id == record.Id)), Is.EqualTo(expected));
+    }
+
+    [Test]
+    public void ChatterCount_CombinesDistinctKeysAnonymousEntriesAndLegacySummaries()
+    {
+        var record = CreateTwitchRecord("one", 4);
+        var second = CreateTwitchRecord("two", 4).Platforms[0];
+        second.Chatters.Add(new() { UserId = " " });
+        second.Chatters.Add(new() { UserId = string.Empty });
+        second.Chatters.Add(new() { UserId = "U1" });
+        record.Platforms.Add(second);
+        record.Platforms.Add(new() { Platform = StreamingPlatform.YouTube, Chatters = [new() { UserId = "u1" }] });
+        record.Platforms.Add(new() { Platform = StreamingPlatform.Twitch, ChatterCount = 8 });
+
+        Assert.That(record.EnumerateChatters().Count(), Is.EqualTo(6));
+        Assert.That(record.ChatterCount, Is.EqualTo(14));
+        second.Chatters.Add(new() { UserId = "u3" });
+        Assert.That(record.ChatterCount, Is.EqualTo(15));
+    }
+
     [Test]
     public void TryAppend_DoesNotShareReferenceWithCaller()
     {

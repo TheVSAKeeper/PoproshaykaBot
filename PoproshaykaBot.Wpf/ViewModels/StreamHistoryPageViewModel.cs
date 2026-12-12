@@ -1473,7 +1473,7 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
     public bool IsHidden => Source.IsHidden;
     public TimeSpan Duration => Source.Duration;
     public long MessageCount => Source.MessageCount;
-    public int ChatterCount => Source.ChatterCount;
+    public int ChatterCount { get; }
     public int PeakViewers => Source.PeakViewers;
     public int AverageViewers => Source.AverageViewers;
 
@@ -1510,7 +1510,8 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
         DurationFormatted = StreamHistoryPageViewModel.FormatDuration(source.Duration);
         GameFormatted = BuildGameDisplay(source);
         MessageCountFormatted = StreamHistoryPageViewModel.FormatNumber(source.MessageCount);
-        ChatterCountFormatted = StreamHistoryPageViewModel.FormatNumber(source.ChatterCount);
+        ChatterCount = source.ChatterCount;
+        ChatterCountFormatted = StreamHistoryPageViewModel.FormatNumber(ChatterCount);
         PeakViewersFormatted = StreamHistoryPageViewModel.FormatNumber(source.PeakViewers);
         AverageViewersFormatted = StreamHistoryPageViewModel.FormatNumber(source.AverageViewers);
         Platforms = [.. source.Platforms.Select(static p => p.Platform).Distinct()];

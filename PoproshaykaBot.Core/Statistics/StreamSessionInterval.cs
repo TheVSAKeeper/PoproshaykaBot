@@ -13,6 +13,8 @@ public sealed class StreamSessionInterval
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
     public ObservationBoundary CloseReason { get; set; }
 
+    internal StreamSessionInterval Clone() => (StreamSessionInterval)MemberwiseClone();
+
     [JsonIgnore]
     public TimeSpan Duration => EndedAt > StartedAt ? EndedAt - StartedAt : TimeSpan.Zero;
 

@@ -203,7 +203,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     {
         lock (_syncLock)
         {
-            return JsonStoreClone.DeepClone(_state);
+            return SnapshotLocked(visibleOnly: false);
         }
     }
 
@@ -211,10 +211,29 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     {
         lock (_syncLock)
         {
-            var visible = JsonStoreClone.DeepClone(_state);
-            visible.Broadcasts.RemoveAll(static b => b.IsHidden);
-            return visible;
+            return SnapshotLocked(visibleOnly: true);
         }
+    }
+
+    private BroadcastHistoryDocument SnapshotLocked(bool visibleOnly)
+    {
+        // Читатели получают независимые изменяемые записи. Пропускаем скрытые эфиры до копирования.
+        var snapshot = new BroadcastHistoryDocument
+        {
+            SchemaVersion = _state.SchemaVersion,
+            ProjectionOutOfDate = _state.ProjectionOutOfDate,
+            Broadcasts = new(_state.Broadcasts.Count),
+        };
+
+        foreach (var broadcast in _state.Broadcasts)
+        {
+            if (!visibleOnly || !broadcast.IsHidden)
+            {
+                snapshot.Broadcasts.Add(broadcast.Clone());
+            }
+        }
+
+        return snapshot;
     }
 
     public StreamSessionHistory LoadSessionsProjection()
