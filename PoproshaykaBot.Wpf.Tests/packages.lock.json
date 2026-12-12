@@ -395,9 +395,9 @@
         "type": "Project",
         "dependencies": {
           "CommunityToolkit.Mvvm": "[8.4.2, )",
-          "KeepShell": "[0.1.529, )",
+          "KeepShell": "[0.1.550, )",
           "KeepShell.Automation": "[0.1.523, )",
-          "KeepShell.Localization": "[0.1.529, )",
+          "KeepShell.Localization": "[0.1.550, )",
           "KeepShell.Mcp": "[0.1.523, )",
           "KeepShell.Updates.Wpf": "[0.1.523, )",
           "MahApps.Metro.IconPacks.Lucide": "[6.2.1, )",
@@ -433,12 +433,12 @@
       },
       "KeepShell": {
         "type": "CentralTransitive",
-        "requested": "[0.1.529, )",
-        "resolved": "0.1.529",
-        "contentHash": "/iD/lJ3AHGnKX5/Byn+wHO4ZaBVBRuggLrTp439z1IjVOQzvp+0mTlsxa+zIi7+zBMPos6pScordjCwdPsHHDQ==",
+        "requested": "[0.1.550, )",
+        "resolved": "0.1.550",
+        "contentHash": "2V7zcfTHlJJAmveX8SVmL956WjXf2l8g580WIXvAPA2aIhVz6Hm1TnVonNntpc6c6ViBDO/iE781V8AhzAZWBQ==",
         "dependencies": {
           "CommunityToolkit.Mvvm": "8.4.2",
-          "KeepShell.Localization": "0.1.529",
+          "KeepShell.Localization": "0.1.550",
           "MahApps.Metro.IconPacks.Lucide": "6.2.1",
           "Microsoft.Extensions.Logging": "10.0.15",
           "Serilog": "4.4.0",
@@ -459,9 +459,9 @@
       },
       "KeepShell.Localization": {
         "type": "CentralTransitive",
-        "requested": "[0.1.529, )",
-        "resolved": "0.1.529",
-        "contentHash": "5ccyUYIRJQnTjLwMb3E/qwPfmnkspxJzVL7xI6nfPoeZFzwA9lTQfIVl/GCw91CJKSEE3V6sqK4sQDVH0DziMQ=="
+        "requested": "[0.1.550, )",
+        "resolved": "0.1.550",
+        "contentHash": "CK5mLYLhyJ9DfFGRNYICKVYrm5yen4mAGhaopOhMC93km1XPgm3VO/hG5iycguH19cPijv6XaDhtzCOm1ZV4UA=="
       },
       "KeepShell.Mcp": {
         "type": "CentralTransitive",
