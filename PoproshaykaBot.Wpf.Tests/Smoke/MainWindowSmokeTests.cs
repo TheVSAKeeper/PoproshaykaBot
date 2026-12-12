@@ -1,4 +1,5 @@
-﻿using FlaUI.Core.AutomationElements;
+﻿using System.IO;
+using FlaUI.Core.AutomationElements;
 using FlaUI.Core.Conditions;
 using FlaUI.Core.Definitions;
 
@@ -77,6 +78,8 @@ public class MainWindowSmokeTests
         {
             Assert.That(streamChannelsTile, Is.Not.Null, "Заголовок плитки «Эфир и каналы» должен быть в дереве UI");
             Assert.That(profilesTile, Is.Not.Null, "Заголовок плитки «Профили эфира» должен быть в дереве UI");
+            Assert.That(Directory.Exists(Path.Combine(_session!.BaseDirectory, "WebView2")), Is.False,
+                "Режим --ui-smoke не должен запускать браузеры чата и оверлея для тестового канала.");
         }
     }
 

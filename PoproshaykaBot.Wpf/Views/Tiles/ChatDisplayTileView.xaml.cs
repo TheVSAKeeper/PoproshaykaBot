@@ -279,7 +279,7 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
 
     private async Task OpenChatAsync(WebView2 browser, bool reload = false)
     {
-        if (!IsCurrentBrowser(browser) || App.IsGallery || _viewModel is not { } viewModel || PaneFor(browser) is not { } pane)
+        if (!IsCurrentBrowser(browser) || App.IsHeadless || _viewModel is not { } viewModel || PaneFor(browser) is not { } pane)
         {
             return;
         }
