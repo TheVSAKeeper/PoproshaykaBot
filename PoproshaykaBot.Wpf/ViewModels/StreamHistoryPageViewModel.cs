@@ -1526,13 +1526,30 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
         var leaderAirTime = summary.Categories.Count > 0 ? summary.Categories[0].AirTime : TimeSpan.Zero;
 
-        TopCategories.ReplaceAll(summary.Categories
-            .Select((stat, index) => new StreamCategoryRowViewModel(stat, index + 1, leaderAirTime) { BoxArt = _boxArt.For(stat.Game) })
-            .ToList());
+        var categories = new List<StreamCategoryRowViewModel>(summary.Categories.Count);
+        for (var index = 0; index < summary.Categories.Count; index++)
+        {
+            var stat = summary.Categories[index];
+            var category = new StreamCategoryRowViewModel(stat, index + 1, leaderAirTime) { BoxArt = _boxArt.For(stat.Game) };
+            categories.Add(index < TopCategories.Count && TopCategories[index].HasSameContent(category)
+                ? TopCategories[index]
+                : category);
+        }
 
-        Records.SyncTo(summary.Records
-            .Select(stat => new StreamRecordCardViewModel(stat, _visibleSessions.FirstOrDefault(row => row.Source.Id == stat.Session.Id)))
-            .ToList());
+        TopCategories.SyncTo(categories);
+
+        var records = new List<StreamRecordCardViewModel>(summary.Records.Count);
+        for (var index = 0; index < summary.Records.Count; index++)
+        {
+            var stat = summary.Records[index];
+            var row = _visibleSessions.FirstOrDefault(row => row.Source.Id == stat.Session.Id);
+            // При равном рекорде кнопка должна выбрать более свежий эфир.
+            records.Add(index < Records.Count && Records[index].Kind == stat.Kind && ReferenceEquals(Records[index].Row, row)
+                ? Records[index]
+                : new StreamRecordCardViewModel(stat, row));
+        }
+
+        Records.SyncTo(records);
 
         OnPropertyChanged(nameof(HasTopCategories));
         OnPropertyChanged(nameof(HasRecords));
@@ -1550,12 +1567,12 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
         for (var index = 0; index < recent.Count; index++)
         {
-            var bar = new StreamTrendBarViewModel(recent[index], scale, _trendMetric)
-            {
-                IsPeak = leader > 0 && MetricValue(recent[index], _trendMetric) == leader,
-                IsSelected = SelectedRow is not null && ReferenceEquals(recent[index], SelectedRow),
-            };
-
+            var row = recent[index];
+            var bar = index < Trend.Count && Trend[index].Represents(row, scale, _trendMetric)
+                ? Trend[index]
+                : new StreamTrendBarViewModel(row, scale, _trendMetric);
+            bar.IsPeak = leader > 0 && bar.Value == leader;
+            bar.IsSelected = ReferenceEquals(row, SelectedRow);
             bars.Add(bar);
         }
 
@@ -1738,6 +1755,9 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
 
     private const int ScalePercentile = 90;
 
+    private readonly long _scale;
+    private readonly StreamTrendMetric _metric;
+
     [ObservableProperty]
     private bool _isSelected;
 
@@ -1747,6 +1767,8 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
     public StreamTrendBarViewModel(StreamSessionRowViewModel row, long scale, StreamTrendMetric metric)
     {
         Row = row;
+        _scale = scale;
+        _metric = metric;
         Value = StreamHistoryPageViewModel.MetricValue(row, metric);
         Share = scale > 0
             ? Math.Clamp((double)Value / scale, MinimumShare, 1)
@@ -1768,6 +1790,9 @@ public sealed partial class StreamTrendBarViewModel : ObservableObject
     public GridLength RestTrack { get; }
     public string ValueText { get; }
     public string Label { get; }
+
+    internal bool Represents(StreamSessionRowViewModel row, long scale, StreamTrendMetric metric) =>
+        ReferenceEquals(Row, row) && _scale == scale && _metric == metric;
 
     public static long ScaleOf(IEnumerable<long> values)
     {
@@ -1867,6 +1892,11 @@ public sealed class StreamCategoryRowViewModel
             UiCulture.Russian,
             $"{position:N0}. {Game}, {AirTimeText} в эфире, {SessionsText}, {ShareText} эфира. Отфильтровать историю по этой игре");
     }
+
+    internal bool HasSameContent(StreamCategoryRowViewModel other) =>
+        Position == other.Position && Game == other.Game && ReferenceEquals(BoxArt, other.BoxArt)
+        && Share == other.Share && AirTimeText == other.AirTimeText
+        && SessionsText == other.SessionsText && ShareText == other.ShareText;
 }
 
 public sealed class StreamRecordCardViewModel

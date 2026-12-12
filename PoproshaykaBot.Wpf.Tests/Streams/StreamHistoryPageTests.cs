@@ -463,6 +463,68 @@ public class StreamHistoryPageTests
         }
     }
 
+    [TestCase(null)]
+    [TestCase("Music")]
+    public void Изменение_за_границами_полосы_сохраняет_неизменные_части_сводки(string? oldestGame)
+    {
+        var sessions = Enumerable.Range(0, 21).Select(index => Session(index, index == 0 ? oldestGame : "Music")).ToArray();
+        using var page = Create(new MemorySettings(), sessions);
+        page.LengthOptions[Array.IndexOf(StreamHistoryPageViewModel.TrendLengths, 20)].Command.Execute(null);
+        page.TrySelectAt(0);
+
+        var changes = new List<NotifyCollectionChangedAction>();
+        var graphChanges = 0;
+        var recordChanges = 0;
+        page.TopCategories.CollectionChanged += (_, e) => changes.Add(e.Action);
+        page.Trend.CollectionChanged += (_, _) => graphChanges++;
+        page.Records.CollectionChanged += (_, _) => recordChanges++;
+
+        Assert.That(_store.TrySetHidden(sessions[0].Id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Sessions, Has.Count.EqualTo(20));
+            Assert.That(page.Trend, Has.Count.EqualTo(20));
+            Assert.That(page.Trend[^1].IsSelected, Is.True);
+            Assert.That(graphChanges, Is.Zero);
+            Assert.That(recordChanges, Is.Zero);
+            Assert.That(page.TopCategories.Single().SessionsText, Is.EqualTo("20 стримов"));
+            Assert.That(changes, oldestGame is null ? Is.Empty : Is.EqualTo(new[] { NotifyCollectionChangedAction.Replace }));
+        }
+    }
+
+    [Test]
+    public void Новый_рекорд_с_тем_же_значением_выбирает_свежий_эфир_и_обновляет_масштаб()
+    {
+        using var page = Create(new MemorySettings(), Session(0, "One", messages: 10), Session(1, "Two", messages: 5));
+        page.TrySelectAt(1);
+        var selected = page.SelectedRow;
+        var previous = page.Trend[0];
+        var added = Session(2, "Two", messages: 10);
+        Assert.That(_store.TryAppend(added), Is.True);
+        page.RefreshCommand.Execute(null);
+
+        var record = page.Records.Single(card => card.Kind == StreamRecordKind.Messages);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Trend[0].Row, Is.SameAs(selected));
+            Assert.That(page.Trend[0].IsSelected, Is.True);
+            Assert.That(page.Trend[0].Share, Is.EqualTo(10d / 12));
+            Assert.That(page.Trend[0].Share, Is.LessThan(previous.Share));
+            Assert.That(page.Trend[^1].IsPeak, Is.True);
+            Assert.That(record.Row?.Source.Id, Is.EqualTo(added.Id));
+            Assert.That(page.TopCategories[0].Game, Is.EqualTo("Two"));
+            Assert.That(page.TopCategories[1].Share, Is.EqualTo(0.5));
+        }
+
+        page.MetricOptions[Array.IndexOf(StreamHistoryPageViewModel.TrendMetrics, StreamTrendMetric.Messages)].Command.Execute(null);
+        Assert.That(page.Trend[0].Label, Does.Contain("сообщений 10"));
+        Assert.That(page.Trend[0].IsPeak, Is.True);
+        page.SelectSessionCommand.Execute(record.Row);
+        Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(added.Id));
+    }
+
     [TestCase(StreamSortKey.StartedAt, 3, 0)]
     [TestCase(StreamSortKey.StartedAt, 1, 1)]
     [TestCase(StreamSortKey.Messages, 3, 1)]
