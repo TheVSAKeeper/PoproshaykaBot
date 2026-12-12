@@ -858,6 +858,12 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     [RelayCommand]
     private void ClearAllFilters()
     {
+        if (SelectedPlatformFilter == PlatformFilterOption.All)
+        {
+            ClearGameFilter();
+            return;
+        }
+
         GameFilter = null;
         SelectedPlatformFilter = PlatformFilterOption.All;
     }
@@ -1115,11 +1121,20 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         OnPropertyChanged(nameof(EmptyHeading));
         OnPropertyChanged(nameof(EmptyDescription));
 
-        SelectedRow = selectedId.HasValue
+        var selected = selectedId.HasValue
             ? _sessions.FirstOrDefault(row => row.Source.Id == selectedId)
             : null;
 
-        RefreshSegmentFilterState();
+        if (selected is not null && ReferenceEquals(selected, SelectedRow))
+        {
+            // Выбран тот же эфир, но изменился набор для сравнения со средним.
+            UpdateDetailDeltas(selected);
+            RefreshSegmentFilterState();
+        }
+        else
+        {
+            SelectedRow = selected;
+        }
     }
 
     private void RebuildSortedSessions()
@@ -1338,6 +1353,11 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
                 ? "Сумма уникальных авторов по каналам"
                 : string.Empty;
 
+        UpdateDetailDeltas(row);
+    }
+
+    private void UpdateDetailDeltas(StreamSessionRowViewModel row)
+    {
         (DetailMessagesDelta, DetailMessagesDeltaTone) = DescribeDelta(row.MessageCount, _averageMessages, _visibleSessions.Count, withValue: true);
         (DetailChattersDelta, DetailChattersDeltaTone) = DescribeDelta(row.ChatterCount, _averageChatters, _visibleSessions.Count, withValue: true);
         (DetailPeakViewersDelta, DetailPeakViewersDeltaTone) = DescribeDelta(row.PeakViewers, _averagePeakViewers, _visibleSessions.Count, withValue: true);

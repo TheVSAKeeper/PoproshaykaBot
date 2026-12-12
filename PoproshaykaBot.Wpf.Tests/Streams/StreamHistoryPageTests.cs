@@ -84,13 +84,22 @@ public class StreamHistoryPageTests
         var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
 
         page.TrySelectAt(0);
+        var selected = page.SelectedRow;
+        var segment = page.Segments[0];
+        var chatter = page.Chatters[0];
+        Assert.That(page.ShowDetailDeltas, Is.True);
         page.FilterByGameCommand.Execute(page.Segments[0]);
+        Assert.That(page.ShowDetailDeltas, Is.False, "Для одного эфира сравнение со средним теряет смысл");
         page.ClearGameFilterCommand.Execute(null);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(page.Sessions, Has.Count.EqualTo(2));
             Assert.That(page.HasGameFilter, Is.False);
+            Assert.That(page.ShowDetailDeltas, Is.True);
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.Segments[0], Is.SameAs(segment));
+            Assert.That(page.Chatters[0], Is.SameAs(chatter));
         }
     }
 
@@ -694,10 +703,15 @@ public class StreamHistoryPageTests
         }
     }
 
-    [Test]
-    public void Фильтр_без_единой_строки_пустое_состояние_не_подменяет()
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Фильтр_без_единой_строки_сбрасывается_за_один_пересчёт(bool selectPlatform)
     {
         var page = Create(new MemorySettings(), Session(0, "Just Chatting"), Session(1, "Minecraft"));
+        if (selectPlatform)
+        {
+            page.SelectedPlatformFilter = page.PlatformOptions.Single(option => option.Platform == StreamingPlatform.Twitch);
+        }
 
         page.TrySelectAt(0);
         page.FilterByGameCommand.Execute(page.Segments[0]);
@@ -710,6 +724,19 @@ public class StreamHistoryPageTests
             Assert.That(page.IsEverythingHidden, Is.False, "Убран не весь список – это случай фильтра, а не пустой истории");
             Assert.That(page.HasSessions, Is.True, "Страница остаётся такой же, какой была до правки");
             Assert.That(page.EmptyHeading, Is.EqualTo("Стримов пока нет"));
+        }
+
+        var updates = 0;
+        page.Sessions.CollectionChanged += (_, _) => updates++;
+        page.ClearAllFiltersCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(updates, Is.EqualTo(1));
+            Assert.That(page.IsFilteredEmpty || page.HasGameFilter, Is.False);
+            Assert.That(page.SelectedPlatformFilter.Platform, Is.Null);
+            Assert.That(page.SortedSessions.Single().Source.Game, Is.EqualTo("Just Chatting"));
+            Assert.That(page.HiddenCount, Is.EqualTo(1));
         }
     }
 
