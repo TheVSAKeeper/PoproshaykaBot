@@ -1132,6 +1132,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         // _allRows хранит порядок репозитория. Сортируется только копия для показа.
+        Dictionary<ViewerIdentityKey, UserStatisticsRowViewModel>? previousRows = null;
         var now = DateTimeOffset.Now;
         var trackedTwitchUserIds = new List<string>(aggregates.Count);
         for (var index = 0; index < aggregates.Count; index++)
@@ -1143,18 +1144,31 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
                 trackedTwitchUserIds.Add(twitchAccount.Key.UserId);
             }
 
-            var previous = index < _allRows.Count ? _allRows[index] : null;
-            if (previous is not null && previous.Represents(aggregate))
+            var atIndex = index < _allRows.Count ? _allRows[index] : null;
+            if (atIndex is not null && atIndex.Aggregate.IdentityKey != aggregate.IdentityKey)
             {
-                previous.RefreshActivity(now, ReferenceEquals(previous, SelectedRow));
-                continue;
+                // Перенос между каналами меняет порядок обхода счётчиков даже при прежнем рейтинге.
+                previousRows ??= _allRows.ToDictionary(static row => row.Aggregate.IdentityKey);
             }
 
-            var avatar = twitchAccount is not null
-                ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
-                : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
-            var row = _rowFactory.Create(aggregate, avatar);
-            if (previous is null)
+            var row = previousRows is null ? atIndex : previousRows.GetValueOrDefault(aggregate.IdentityKey);
+            if (row is not null && row.TryRefreshChannels(aggregate))
+            {
+                row.RefreshActivity(now, ReferenceEquals(row, SelectedRow));
+                if (ReferenceEquals(row, atIndex))
+                {
+                    continue;
+                }
+            }
+            else
+            {
+                var avatar = twitchAccount is not null
+                    ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
+                    : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
+                row = _rowFactory.Create(aggregate, avatar);
+            }
+
+            if (atIndex is null)
             {
                 _allRows.Add(row);
             }

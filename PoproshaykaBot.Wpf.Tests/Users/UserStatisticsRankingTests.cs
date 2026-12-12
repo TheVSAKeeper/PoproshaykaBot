@@ -387,9 +387,14 @@ public class UserStatisticsRankingTests
 
         using (Assert.EnterMultipleScope())
         {
-            Assert.That(row.Represents(data with { Accounts = [account with { }], ChannelBreakdowns = [counter with { }] }), Is.True);
-            Assert.That(row.Represents(data with { Accounts = [account with { Name = "Bob" }] }), Is.False);
-            Assert.That(row.Represents(data with { ChannelBreakdowns = [counter with { BonusPoints = 2, PenaltyPoints = 2 }] }), Is.False);
+            Assert.That(row.TryRefreshChannels(data with { Accounts = [account with { }], ChannelBreakdowns = [counter with { }] }), Is.True);
+            Assert.That(row.Aggregate, Is.SameAs(data));
+            Assert.That(row.TryRefreshChannels(data with { Accounts = [account with { Name = "Bob" }] }), Is.False);
+            Assert.That(row.Aggregate, Is.SameAs(data));
+
+            var next = data with { ChannelBreakdowns = [counter with { BonusPoints = 2, PenaltyPoints = 2 }] };
+            Assert.That(row.TryRefreshChannels(next), Is.True);
+            Assert.That(row.Aggregate, Is.SameAs(next));
         }
     }
 

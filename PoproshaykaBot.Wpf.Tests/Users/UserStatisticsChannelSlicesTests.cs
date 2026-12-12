@@ -127,6 +127,54 @@ public sealed class UserStatisticsChannelSlicesTests
         }
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Transfer_updates_channels_without_replacing_unchanged_rankings(bool hadTargetMessages)
+    {
+        var (repo, _, _, page, _) = CreatePage(seedUnattributed: false);
+        using (page)
+        {
+            var viewer = new PlatformUserKey(StreamingPlatform.YouTube, "yt_alice");
+            var other = new PlatformUserKey(StreamingPlatform.YouTube, "yt_bob");
+            repo.TrackMessage(YouTubeMain, other, "BobYt");
+            if (hadTargetMessages)
+            {
+                repo.TrackMessage(YouTubeSecond, viewer, "AliceYt");
+            }
+
+            page.RefreshCommand.Execute(null);
+            var original = page.Users.ToArray();
+            var alice = page.Users.Single(row => row.Key == viewer);
+            page.SelectedRow = alice;
+            var channels = alice.ChannelBreakdowns;
+            Assert.That(alice.HasChannelBreakdowns, Is.EqualTo(hadTargetMessages));
+            Assert.That(channels.Any(row => row.Target.AsChannelKey == YouTubeMain), Is.True);
+            var updated = new List<string?>();
+            alice.PropertyChanged += (_, e) => updated.Add(e.PropertyName);
+            var replacements = 0;
+            page.Users.CollectionChanged += (_, _) => replacements++;
+
+            var result = repo.ExecuteTransfer(new PointsTransferRequest(
+                PointsTransferSource.ForChannel(YouTubeMain), YouTubeSecond, PointsTransferMode.AllCounters));
+            page.RefreshCommand.Execute(null);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(result.TransferredCount, Is.EqualTo(2));
+                Assert.That(replacements, Is.Zero);
+                Assert.That(page.Users, Is.EqualTo(original));
+                Assert.That(page.SelectedRow, Is.SameAs(alice));
+                Assert.That(alice.ChannelBreakdowns, Is.Not.SameAs(channels));
+                Assert.That(alice.ChannelBreakdowns.Single().Target.AsChannelKey, Is.EqualTo(YouTubeSecond));
+                Assert.That(alice.HasChannelBreakdowns, Is.False);
+                Assert.That(alice.Aggregate.ChannelBreakdowns.Single().MessageCount, Is.EqualTo(hadTargetMessages ? 7UL : 6UL));
+                Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(YouTubeSecond));
+                Assert.That(updated, Does.Contain(nameof(alice.ChannelBreakdowns)));
+                Assert.That(updated.Contains(nameof(alice.HasChannelBreakdowns)), Is.EqualTo(hadTargetMessages));
+            }
+        }
+    }
+
     [Test]
     public void Refresh_rebuilds_rows_for_changed_point_terms_and_rank_thresholds()
     {

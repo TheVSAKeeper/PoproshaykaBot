@@ -20,6 +20,7 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
     private readonly ChannelsSettings? _channelCatalog;
     private DateTimeOffset _asOf = DateTimeOffset.Now;
     private UserRankLadder? _rankLadder;
+    private IReadOnlyList<UserChannelBreakdownRowViewModel>? _channelBreakdowns;
 
     [ObservableProperty]
     private int _position;
@@ -114,7 +115,7 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
         _channelCatalog = channelCatalog;
     }
 
-    public ViewerAggregateStatistics Aggregate { get; }
+    public ViewerAggregateStatistics Aggregate { get; private set; }
     public UserStatistics Source { get; }
     public UserRankStanding Standing { get; }
     public UserAvatarViewModel Avatar { get; init; } = UserAvatarViewModel.None;
@@ -164,7 +165,7 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
     public bool IsLinked => Aggregate.IsLinked;
     public bool HasChannelBreakdowns => Aggregate.ChannelBreakdowns.Count > 1 || IsLinked;
 
-    public IReadOnlyList<UserChannelBreakdownRowViewModel> ChannelBreakdowns => field ??= Aggregate.ChannelBreakdowns
+    public IReadOnlyList<UserChannelBreakdownRowViewModel> ChannelBreakdowns => _channelBreakdowns ??= Aggregate.ChannelBreakdowns
         .Select(b => CreateBreakdownRow(b, _pointTerm, _channelCatalog))
         .ToList();
 
@@ -186,19 +187,36 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
 
     public bool MatchesAccount(PlatformUserKey key) => Aggregate.MatchesAccount(key);
 
-    internal bool Represents(ViewerAggregateStatistics data)
+    internal bool TryRefreshChannels(ViewerAggregateStatistics data)
     {
-        return Aggregate.IdentityKey == data.IdentityKey
-            && Key == data.PrimaryKey
-            && Name == data.DisplayName
-            && MessageCount == data.MessageCount
-            && BonusPoints == data.BonusPoints
-            && PenaltyPoints == data.PenaltyPoints
-            && Aggregate.FirstSeen == data.FirstSeen
-            && Aggregate.LastSeen == data.LastSeen
-            && Aggregate.LinkGroupId == data.LinkGroupId
-            && Aggregate.Accounts.SequenceEqual(data.Accounts)
-            && Aggregate.ChannelBreakdowns.SequenceEqual(data.ChannelBreakdowns);
+        if (Aggregate.IdentityKey != data.IdentityKey
+            || Key != data.PrimaryKey
+            || Name != data.DisplayName
+            || MessageCount != data.MessageCount
+            || BonusPoints != data.BonusPoints
+            || PenaltyPoints != data.PenaltyPoints
+            || Aggregate.FirstSeen != data.FirstSeen
+            || Aggregate.LastSeen != data.LastSeen
+            || Aggregate.LinkGroupId != data.LinkGroupId
+            || !Aggregate.Accounts.SequenceEqual(data.Accounts))
+        {
+            return false;
+        }
+
+        if (!Aggregate.ChannelBreakdowns.SequenceEqual(data.ChannelBreakdowns))
+        {
+            var hadBreakdowns = HasChannelBreakdowns;
+            Aggregate = data;
+            _channelBreakdowns = null;
+            OnPropertyChanged(nameof(Aggregate));
+            OnPropertyChanged(nameof(ChannelBreakdowns));
+            if (hadBreakdowns != HasChannelBreakdowns)
+            {
+                OnPropertyChanged(nameof(HasChannelBreakdowns));
+            }
+        }
+
+        return true;
     }
 
     internal void RefreshActivity(DateTimeOffset now, bool isSelected)
