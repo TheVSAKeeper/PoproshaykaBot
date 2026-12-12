@@ -176,6 +176,30 @@ public sealed class UserStatisticsChannelSlicesTests
     }
 
     [Test]
+    public void Clearing_a_group_with_the_same_viewers_also_clears_the_name_filter()
+    {
+        var (_, _, _, page, _) = CreatePage(seedUnattributed: false);
+        using (page)
+        {
+            var original = page.Users.ToArray();
+            page.SelectedSliceOption = page.SliceOptions.Single(o => o.Slice.Kind == StatisticsSliceKind.ChannelGroup);
+            page.FilterText = "AliceTw";
+            Assert.That(page.Users, Has.Count.EqualTo(1));
+            Assert.That(page.Users[0].Share, Is.EqualTo(1));
+
+            page.ClearFilterCommand.Execute(null);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(page.IsFilterActive, Is.False);
+                Assert.That(page.Users, Is.EqualTo(original));
+                Assert.That(page.Users[1].Share, Is.EqualTo(4d / 6));
+                Assert.That(page.Users[1].Position, Is.EqualTo(2));
+            }
+        }
+    }
+
+    [Test]
     public void Refresh_rebuilds_rows_for_changed_point_terms_and_rank_thresholds()
     {
         var manager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));

@@ -52,6 +52,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
     private readonly List<UserStatisticsRowViewModel> _allRows = [];
     private UserStatisticsRowFactory? _rowFactory;
+    private (UserStatisticsSortKey Key, bool Descending, string Filter)? _appliedOrder;
     private readonly RangeObservableCollection<UserStatisticsRowViewModel> _rows = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
@@ -578,7 +579,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         RebuildView(refreshing: true);
     }
 
-    private void RebuildView(bool refreshing = false)
+    private void RebuildView(bool refreshing = false, bool sameRanking = false)
     {
         var selected = SelectedRow;
         var trimmed = FilterText.Trim();
@@ -591,7 +592,13 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         IsRefreshingRows = refreshing;
         try
         {
-            _rows.SyncTo(UserStatisticsRanking.Arrange(_allRows, SortKey, SortDescending, trimmed));
+            var order = (SortKey, SortDescending, trimmed);
+            if (!sameRanking || _appliedOrder != order)
+            {
+                _rows.SyncTo(UserStatisticsRanking.Arrange(_allRows, SortKey, SortDescending, trimmed));
+                _appliedOrder = order;
+            }
+
             SelectedRow = selected is null ? null : _rows.FirstOrDefault(row => row.MatchesAccount(selected.Key));
         }
         finally
@@ -1132,6 +1139,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         // _allRows хранит порядок репозитория. Сортируется только копия для показа.
+        var sameRanking = _allRows.Count > 0 && _allRows.Count == aggregates.Count;
         Dictionary<ViewerIdentityKey, UserStatisticsRowViewModel>? previousRows = null;
         var now = DateTimeOffset.Now;
         var trackedTwitchUserIds = new List<string>(aggregates.Count);
@@ -1162,6 +1170,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             }
             else
             {
+                sameRanking = false;
                 var avatar = twitchAccount is not null
                     ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
                     : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
@@ -1184,7 +1193,15 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         _avatars.Track(trackedTwitchUserIds);
-        ApplySliceSummaryAndRebuild();
+        if (sameRanking)
+        {
+            // Изменение разбивки по каналам не меняет ни общие суммы, ни места в рейтинге.
+            RebuildView(refreshing: true, sameRanking: true);
+        }
+        else
+        {
+            ApplySliceSummaryAndRebuild();
+        }
 
         if (_preload is null || _preload.IsCompleted)
         {
