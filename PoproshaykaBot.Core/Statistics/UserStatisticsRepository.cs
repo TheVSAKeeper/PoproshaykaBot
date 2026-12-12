@@ -16,12 +16,24 @@ public sealed class UserStatisticsRepository(
     private readonly Dictionary<PlatformUserKey, Guid> _keyToGroupId = [];
     private UserStatisticsMigrationState? _migration;
     private bool _hasChanges;
+    private long _dataVersion;
 
     public (int Accounts, int ChannelCounters, int UnattributedCounters, int LinkGroups) GetCatalogCounts()
     {
         lock (_lock)
         {
             return (_accounts.Count, _channelCounters.Count, _unattributedCounters.Count, _linkGroups.Count);
+        }
+    }
+
+    public long DataVersion
+    {
+        get
+        {
+            lock (_lock)
+            {
+                return _dataVersion;
+            }
         }
     }
 
@@ -90,7 +102,7 @@ public sealed class UserStatisticsRepository(
 
             counter.MessageCount++;
             counter.LastSeen = now;
-            _hasChanges = true;
+            RecordChangeLocked();
         }
     }
 
@@ -121,7 +133,7 @@ public sealed class UserStatisticsRepository(
 
             counter.MessageCount++;
             counter.LastSeen = now;
-            _hasChanges = true;
+            RecordChangeLocked();
         }
     }
 
@@ -457,7 +469,7 @@ public sealed class UserStatisticsRepository(
                 _keyToGroupId[key] = targetGroup.GroupId;
             }
 
-            _hasChanges = true;
+            RecordChangeLocked();
             resultGroup = targetGroup.Clone();
             return AccountLinkOperationStatus.Linked;
         }
@@ -488,7 +500,7 @@ public sealed class UserStatisticsRepository(
                 _linkGroups.Remove(groupId);
             }
 
-            _hasChanges = true;
+            RecordChangeLocked();
             return AccountLinkOperationStatus.Unlinked;
         }
     }
@@ -554,7 +566,7 @@ public sealed class UserStatisticsRepository(
 
             if (plan.TransferredCount > 0)
             {
-                _hasChanges = true;
+                RecordChangeLocked();
                 logger.LogInformation(
                     "Выполнен перенос баллов из {Source} в {TargetPlatform}/{TargetChannelId} (режим: {Mode}): перенесено {TransferredCount}, пропущено {SkippedCount}, баллов {TotalPoints}",
                     request.Source,
@@ -623,7 +635,7 @@ public sealed class UserStatisticsRepository(
                 };
             }
 
-            _hasChanges = false;
+            RecordChangeLocked(needsSave: false);
         }
     }
 
@@ -661,7 +673,7 @@ public sealed class UserStatisticsRepository(
                 };
             }
 
-            _hasChanges = false;
+            RecordChangeLocked(needsSave: false);
         }
     }
 
@@ -762,7 +774,7 @@ public sealed class UserStatisticsRepository(
                 }
             }
 
-            _hasChanges = false;
+            RecordChangeLocked(needsSave: false);
         }
     }
 
@@ -798,6 +810,12 @@ public sealed class UserStatisticsRepository(
         {
             _hasChanges = true;
         }
+    }
+
+    private void RecordChangeLocked(bool needsSave = true)
+    {
+        _dataVersion++;
+        _hasChanges = needsSave;
     }
 
     private ViewerAccountRecord UpsertAccountLocked(PlatformUserKey key, string username, DateTime now)
@@ -870,7 +888,7 @@ public sealed class UserStatisticsRepository(
                     acc.LastSeen = now;
                 }
 
-                _hasChanges = true;
+                RecordChangeLocked();
                 return true;
             }
 
@@ -887,7 +905,7 @@ public sealed class UserStatisticsRepository(
                     acc.LastSeen = now;
                 }
 
-                _hasChanges = true;
+                RecordChangeLocked();
                 return true;
             }
 
@@ -979,7 +997,7 @@ public sealed class UserStatisticsRepository(
                 UpsertAccountLocked(key, fallbackUserName!, now);
             }
 
-            _hasChanges = true;
+            RecordChangeLocked();
             return true;
         }
     }

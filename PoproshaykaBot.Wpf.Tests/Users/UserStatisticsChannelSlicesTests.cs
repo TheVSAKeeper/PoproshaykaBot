@@ -263,11 +263,14 @@ public sealed class UserStatisticsChannelSlicesTests
             Assert.That(page.TrySelect(twAlice), Is.True);
             Assert.That(page.Users, Has.Count.EqualTo(2));
 
+            var updates = new List<string?>();
+            page.PropertyChanged += (_, e) => updates.Add(e.PropertyName);
             await page.LinkAccountCommand.ExecuteAsync(null);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(page.Users, Has.Count.EqualTo(1));
+                Assert.That(updates.Count(name => name == nameof(page.VisibleCountText)), Is.EqualTo(1));
                 Assert.That(page.Users[0].IsLinked, Is.True);
                 Assert.That(page.Users[0].HasChannelBreakdowns, Is.True);
                 Assert.That(page.Users[0].ChannelBreakdowns, Has.Count.EqualTo(2));
@@ -282,11 +285,13 @@ public sealed class UserStatisticsChannelSlicesTests
             page.FilterText = string.Empty;
 
             var linkedYtRow = page.SelectedRow!.LinkedAccounts.Single(a => a.Key == ytAlice);
+            updates.Clear();
             await page.UnlinkAccountCommand.ExecuteAsync(linkedYtRow);
 
             using (Assert.EnterMultipleScope())
             {
                 Assert.That(page.Users, Has.Count.EqualTo(2));
+                Assert.That(updates.Count(name => name == nameof(page.VisibleCountText)), Is.EqualTo(1));
                 Assert.That(repo.GetLinkedKeys(twAlice), Is.EquivalentTo(new[] { twAlice }));
                 Assert.That(repo.FindViewerById(StatisticsSlice.ForChannel(TwitchMain), twAlice)!.MessageCount, Is.EqualTo(4UL));
                 Assert.That(repo.FindViewerById(StatisticsSlice.ForChannel(YouTubeMain), ytAlice)!.MessageCount, Is.EqualTo(6UL));

@@ -135,8 +135,10 @@ public sealed class TransferPointsDialogTests
         }
     }
 
-    [Test]
-    public async Task Users_page_TransferPointsCommand_prefills_unattributed_slice_reloads_and_reports_status()
+    [TestCase(true, false)]
+    [TestCase(true, true)]
+    [TestCase(false, true)]
+    public async Task Users_page_reloads_only_new_data_after_a_transfer(bool confirmedHere, bool lateMessage)
     {
         var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
         var catalog = new ChannelCatalogStore(null, Path.Combine(_root, "channels.json"));
@@ -160,9 +162,27 @@ public sealed class TransferPointsDialogTests
                 {
                     Assert.That(transferVm.SelectedSource?.Source, Is.EqualTo(PointsTransferSource.ForUnattributed(StreamingPlatform.Twitch)));
                     transferVm.SelectedTarget = transferVm.TargetOptions.Single(t => t.Channel == TwitchMain);
-                    await transferVm.ExecuteTransferCommand.ExecuteAsync(null);
+                    if (confirmedHere)
+                    {
+                        await transferVm.ExecuteTransferCommand.ExecuteAsync(null);
+                    }
+                    else
+                    {
+                        await transferService.TransferAsync(new(
+                            PointsTransferSource.ForUnattributed(StreamingPlatform.Twitch),
+                            TwitchMain,
+                            PointsTransferMode.AllCounters));
+                    }
+
+                    if (lateMessage)
+                    {
+                        // Новая запись успела попасть и в автосохранение, пока пользователь читает результат.
+                        repo.TrackMessage(TwitchMain, new(StreamingPlatform.Twitch, "late"), "Late");
+                        repo.CreateSnapshotAndMarkSaved();
+                    }
+
                     transferVm.CloseCommand.Execute(null);
-                    return true;
+                    return confirmedHere;
                 }
 
                 return false;
@@ -195,15 +215,33 @@ public sealed class TransferPointsDialogTests
         page.SelectedSliceOption = page.SliceOptions.Single(o => o.Slice.Kind == StatisticsSliceKind.UnattributedPlatform);
         Assert.That(page.TrySelect("legacy_1"), Is.True);
 
+        var refreshes = 0;
+        page.PropertyChanged += (_, args) =>
+        {
+            if (args.PropertyName == nameof(page.VisibleCountText))
+            {
+                refreshes++;
+            }
+        };
+
         await page.TransferPointsCommand.ExecuteAsync(null);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(page.SliceOptions.Any(o => o.Slice.Kind == StatisticsSliceKind.UnattributedPlatform), Is.False);
             Assert.That(page.SelectedSliceOption.Slice.Kind, Is.EqualTo(StatisticsSliceKind.AllChannels));
-            Assert.That(page.Users, Has.Count.EqualTo(1));
-            Assert.That(page.SelectedRow?.Points, Is.EqualTo(10L));
-            Assert.That(statusMessage, Does.Contain("Перенос баллов завершён"));
+            Assert.That(refreshes, Is.EqualTo(lateMessage ? 2 : 1));
+            string[] expected = lateMessage ? ["legacy_1", "late"] : ["legacy_1"];
+            Assert.That(page.Users.Select(row => row.UserId), Is.EquivalentTo(expected));
+            if (confirmedHere)
+            {
+                Assert.That(page.SelectedRow?.Points, Is.EqualTo(10L));
+                Assert.That(statusMessage, Does.Contain("Перенос баллов завершён"));
+            }
+            else
+            {
+                Assert.That(statusMessage, Is.Null);
+            }
         }
     }
 

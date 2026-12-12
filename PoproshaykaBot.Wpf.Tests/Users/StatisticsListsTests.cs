@@ -138,7 +138,10 @@ public class StatisticsListsTests
             Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
             Assert.That(VisibleItemTop(list, reading), Is.EqualTo(top).Within(Tolerance));
 
+            var updates = new List<string?>();
+            page.PropertyChanged += (_, e) => updates.Add(e.PropertyName);
             await page.ApplyAdjustmentCommand.ExecuteAsync(null);
+            Assert.That(updates.Count(name => name == nameof(page.VisibleCountText)), Is.EqualTo(1));
             var applied = statistics.FindViewerById(StatisticsSlice.ForChannel(chosen), user.Key)!;
             var untouched = statistics.FindViewerById(StatisticsSlice.ForChannel(other), user.Key)!;
             Assert.That(applied.Points, Is.EqualTo(1 + delta));

@@ -4,6 +4,9 @@ namespace PoproshaykaBot.Core.Statistics;
 
 public interface IUserStatisticsRepository
 {
+    // Версия данных в памяти. Сохранение и повторная постановка на запись её не меняют.
+    long DataVersion { get; }
+
     IPlatformUserStatistics ForPlatform(StreamingPlatform platform);
 
     IReadOnlyList<UserStatistics> GetAll();

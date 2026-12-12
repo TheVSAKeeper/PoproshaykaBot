@@ -60,6 +60,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private IReadOnlyList<StreamingPlatform> _unattributedPlatforms = [];
     private int _platformSliceCount;
     private int _allChannelsCount;
+    private long? _loadedStatisticsVersion;
     private bool _isHydrated;
     private bool _isDisposed;
     private bool _summaryUserToggled;
@@ -210,11 +211,11 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         _isBalanceExpanded = settings.GetBool(SettingsKeys.UserBalanceExpanded, true);
         _isSummaryExpanded = settings.GetBool(SettingsKeys.UserSummaryExpanded, true);
 
-        _subscriptions.Add(eventBus.SubscribeOnUi<UserPunished>(_ => Reload()));
-        _subscriptions.Add(eventBus.SubscribeOnUi<UserRewarded>(_ => Reload()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<UserPunished>(_ => ReloadChangedStatistics()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<UserRewarded>(_ => ReloadChangedStatistics()));
         _subscriptions.Add(eventBus.SubscribeOnUi<RanksSettingsChanged>(_ => Reload()));
-        _subscriptions.Add(eventBus.SubscribeOnUi<AccountLinksChanged>(_ => Reload()));
-        _subscriptions.Add(eventBus.SubscribeOnUi<UserPointsTransferred>(_ => Reload()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<AccountLinksChanged>(_ => ReloadChangedStatistics()));
+        _subscriptions.Add(eventBus.SubscribeOnUi<UserPointsTransferred>(_ => ReloadChangedStatistics()));
 
         if (_channelCatalog is not null)
         {
@@ -804,7 +805,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
                 return;
             }
 
-            Reload();
+            ReloadChangedStatistics();
 
             try
             {
@@ -972,14 +973,24 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             hasPageFilter: IsFilterActive,
             logger: _logger);
 
+        var previousVersion = _loadedStatisticsVersion;
         await _dialogService.ShowAsync(dialog);
+        if (_isDisposed)
+        {
+            return;
+        }
+
+        // Во время показа результата могли прийти новые сообщения или перенос из другой команды.
+        if (previousVersion != _loadedStatisticsVersion || dialog.ExecutionResult is { Result.TransferredCount: > 0 })
+        {
+            ReloadChangedStatistics();
+        }
 
         if (dialog.ExecutionResult is not { Result: { TransferredCount: > 0 } result } execution)
         {
             return;
         }
 
-        Reload();
         if (previousSelectedKey is { } key)
         {
             TrySelect(key);
@@ -1031,7 +1042,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         await TrySaveAfterLinkChangeAsync();
-        Reload();
+        ReloadChangedStatistics();
         TrySelect(selectedKey);
     }
 
@@ -1063,7 +1074,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         await TrySaveAfterLinkChangeAsync();
-        Reload();
+        ReloadChangedStatistics();
         TrySelect(selectedKey);
     }
 
@@ -1124,8 +1135,18 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             .Warning(exception, "Не удалось обновить страницу «Пользователи» после загрузки статистики");
     }
 
+    private void ReloadChangedStatistics()
+    {
+        if (!_isDisposed && _loadedStatisticsVersion != _userStatistics.DataVersion)
+        {
+            Reload();
+        }
+    }
+
     private void Reload()
     {
+        // Читаем версию до выборки. Изменения во время обновления должны остаться видны следующему вызову.
+        var version = _userStatistics.DataVersion;
         var channels = RefreshSliceOptions();
 
         var activeSlice = SelectedSliceOption?.Slice ?? StatisticsSlice.All();
@@ -1203,6 +1224,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             ApplySliceSummaryAndRebuild();
         }
 
+        _loadedStatisticsVersion = version;
         if (_preload is null || _preload.IsCompleted)
         {
             _isHydrated = true;

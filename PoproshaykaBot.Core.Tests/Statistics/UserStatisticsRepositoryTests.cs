@@ -178,11 +178,13 @@ public sealed class UserStatisticsRepositoryTests
     [Test]
     public void IncrementBonusPoints_UnknownUser_ReturnsFalse()
     {
+        var version = _repository.DataVersion;
         var result = _repository.IncrementBonusPoints(Key("nope"), 10);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result, Is.False);
+            Assert.That(_repository.DataVersion, Is.EqualTo(version));
             Assert.That(_repository.HasChanges, Is.False);
         }
     }
@@ -193,11 +195,13 @@ public sealed class UserStatisticsRepositoryTests
         _repository.TrackMessage(Key("u1"), "Alice");
         _repository.CreateSnapshotAndMarkSaved();
 
+        var version = _repository.DataVersion;
         var result = _repository.IncrementBonusPoints(Key("u1"), 5);
 
         using (Assert.EnterMultipleScope())
         {
             Assert.That(result, Is.True);
+            Assert.That(_repository.DataVersion, Is.Not.EqualTo(version));
             Assert.That(Twitch.GetById("u1")!.BonusPoints, Is.EqualTo(5ul));
             Assert.That(_repository.HasChanges, Is.True);
         }
@@ -288,11 +292,30 @@ public sealed class UserStatisticsRepositoryTests
     public void MarkChanged_AfterSnapshot_RestoresFlag()
     {
         _repository.TrackMessage(Key("u1"), "Alice");
+        var version = _repository.DataVersion;
         _repository.CreateSnapshotAndMarkSaved();
+        Assert.That(_repository.DataVersion, Is.EqualTo(version));
 
         _repository.MarkChanged();
 
         Assert.That(_repository.HasChanges, Is.True);
+        Assert.That(_repository.DataVersion, Is.EqualTo(version));
+    }
+
+    [Test]
+    public void DataVersion_ChangesOnCatalogAndChannelReplacementEvenWithNoPendingSave()
+    {
+        var before = _repository.DataVersion;
+        _repository.SeedChannel(new(StreamingPlatform.Twitch, "main"),
+            [UserStatistics.Create(StreamingPlatform.Twitch, "u1", "Alice")]);
+        var seeded = _repository.DataVersion;
+        Assert.That(seeded, Is.Not.EqualTo(before));
+        Assert.That(_repository.HasChanges, Is.False);
+
+        _repository.ReplaceCatalog(new());
+
+        Assert.That(_repository.DataVersion, Is.Not.EqualTo(seeded));
+        Assert.That(_repository.HasChanges, Is.False);
     }
 
     [Test]
@@ -300,6 +323,7 @@ public sealed class UserStatisticsRepositoryTests
     {
         _repository.TrackMessage(Key("u1"), "Alice");
 
+        var version = _repository.DataVersion;
         _repository.SeedPlatform(StreamingPlatform.Twitch, [
             UserStatistics.Create(StreamingPlatform.Twitch, "u2", "Bob"),
             UserStatistics.Create(StreamingPlatform.Twitch, "u3", "Carol"),
@@ -309,6 +333,7 @@ public sealed class UserStatisticsRepositoryTests
         {
             Assert.That(Twitch.GetById("u1"), Is.Null);
             Assert.That(Twitch.GetById("u2"), Is.Not.Null);
+            Assert.That(_repository.DataVersion, Is.Not.EqualTo(version));
             Assert.That(_repository.HasChanges, Is.False);
         }
     }
