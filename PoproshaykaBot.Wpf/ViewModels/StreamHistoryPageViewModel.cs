@@ -1270,6 +1270,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     private List<StreamSessionChatterRowViewModel> BuildChatters(BroadcastRecord session)
     {
         var ordered = session.EnumerateChatters().ToList();
+        var known = _userStatistics.GetKeysWithStatistics(ordered.Select(static entry => entry.Key));
 
         var leader = ordered.Count > 0 ? ordered[0].MessageCount : 0;
         var chatters = new List<StreamSessionChatterRowViewModel>(ordered.Count);
@@ -1277,10 +1278,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         for (var index = 0; index < ordered.Count; index++)
         {
             var entry = ordered[index];
-            var known = entry.Key.UserId is { Length: > 0 } userId
-                        && _userStatistics.ForPlatform(entry.Key.Platform).GetById(userId) is not null;
-
-            chatters.Add(new(entry, index + 1, leader, known));
+            chatters.Add(new(entry, index + 1, leader, known.Contains(entry.Key)));
         }
 
         return chatters;

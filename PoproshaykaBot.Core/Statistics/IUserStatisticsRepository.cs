@@ -32,6 +32,8 @@ public interface IUserStatisticsRepository
 
     IReadOnlyList<ViewerAccountRecord> GetKnownAccounts();
 
+    IReadOnlySet<PlatformUserKey> GetKeysWithStatistics(IEnumerable<PlatformUserKey> keys);
+
     IReadOnlyList<ChannelKey> GetKnownChannels();
 
     IReadOnlyList<StreamingPlatform> GetUnattributedPlatforms();

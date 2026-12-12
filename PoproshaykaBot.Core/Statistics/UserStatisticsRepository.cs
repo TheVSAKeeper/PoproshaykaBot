@@ -264,6 +264,31 @@ public sealed class UserStatisticsRepository(
         }
     }
 
+    public IReadOnlySet<PlatformUserKey> GetKeysWithStatistics(IEnumerable<PlatformUserKey> keys)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+
+        var requested = keys.ToHashSet();
+        lock (_lock)
+        {
+            var found = requested.Where(_unattributedCounters.ContainsKey).ToHashSet();
+            foreach (var key in _channelCounters.Keys)
+            {
+                if (found.Count == requested.Count)
+                {
+                    break;
+                }
+
+                if (requested.Contains(key.User))
+                {
+                    found.Add(key.User);
+                }
+            }
+
+            return found;
+        }
+    }
+
     public IReadOnlyList<ChannelKey> GetKnownChannels()
     {
         lock (_lock)

@@ -21,6 +21,26 @@ public sealed class UserStatisticsRepositoryTests
     }
 
     [Test]
+    public void GetKeysWithStatistics_MatchesCountersByPlatformAndId()
+    {
+        var channelUser = Key("A");
+        var legacyUser = Key("B", StreamingPlatform.YouTube);
+        _repository.ReplaceCatalog(new()
+        {
+            Accounts = [new() { Platform = StreamingPlatform.Twitch, UserId = "orphan", Name = "Alice" }],
+        });
+        _repository.TrackMessage(new(StreamingPlatform.Twitch, "first"), channelUser, "Alice");
+        _repository.TrackMessage(new(StreamingPlatform.Twitch, "second"), channelUser, "Alice");
+        _repository.TrackMessage(legacyUser, "Bob");
+        _repository.TrackMessage(Key("other"), "Carol");
+
+        var found = _repository.GetKeysWithStatistics(
+            [channelUser, legacyUser, channelUser, Key("orphan"), Key("a"), Key("B"), default]);
+
+        Assert.That(found, Is.EquivalentTo(new[] { channelUser, legacyUser }));
+    }
+
+    [Test]
     public void TrackMessage_NewUser_RegistersAndIncrements()
     {
         _repository.TrackMessage(Key("u1"), "Alice");
