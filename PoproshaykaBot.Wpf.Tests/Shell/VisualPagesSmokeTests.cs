@@ -49,6 +49,7 @@ public sealed class VisualPagesSmokeTests
     [OneTimeSetUp]
     public void OneTimeSetUp()
     {
+        PackScheme.Ensure();
         _previousMergedDictionaries = Application.Current?.Resources.MergedDictionaries.ToArray();
         _previousThemeKey = ThemeManager.Current?.Key;
         _previousScale = FontScaleManager.Current;
@@ -325,7 +326,7 @@ public sealed class VisualPagesSmokeTests
             var commandStore = new CommandSettingsStore(null, Path.Combine(directory.FullName, "commands.json"));
             var usage = new CommandUsageRepository(TimeProvider.System);
             var processor = new ChatCommandProcessor(
-                [new StubChatCommand("помощь"), new StubChatCommand("баланс")],
+                Enumerable.Range(1, 25).Select(i => new StubChatCommand($"команда{i:D2}")),
                 commandStore,
                 usage,
                 NullLogger<ChatCommandProcessor>.Instance,
@@ -363,12 +364,18 @@ public sealed class VisualPagesSmokeTests
             host.Settle();
             Assert.That(dispatcher.Timers[0].IsRunning, Is.False);
 
+            Assert.That(vm.TrySelect("команда25"), Is.True);
             view.Visibility = Visibility.Visible;
             host.Settle();
 
+            var list = (ListBox)view.FindName("CommandList");
+            var last = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(vm.SelectedRow);
+            var position = last.TranslatePoint(new Point(), list);
             Assert.Multiple(() =>
             {
                 Assert.That(dispatcher.Timers[0].IsRunning, Is.True);
+                Assert.That(position.Y, Is.GreaterThanOrEqualTo(0));
+                Assert.That(position.Y + last.ActualHeight, Is.LessThanOrEqualTo(list.ActualHeight));
                 Assert.That(bindingErrors.Count, Is.Zero, () => bindingErrors.Report);
             });
         }
@@ -429,6 +436,14 @@ public sealed class VisualPagesSmokeTests
             Assert.That(page.NextScheduledSend, Does.Contain("Следующая отправка"));
             var editor = (TextBox)view.FindName("BroadcastMessage");
             var save = (Button)view.FindName("SaveButton");
+            var original = page.ListedBroadcast;
+            rows.SelectedIndex = 1;
+            view.Visibility = Visibility.Collapsed;
+            host.Settle();
+            Assert.That(page.ListedBroadcast, Is.SameAs(original), "Скрытая страница не должна менять выбор отложенным действием");
+            view.Visibility = Visibility.Visible;
+            host.Settle();
+            Assert.That(rows.SelectedItem, Is.SameAs(original));
             rows.SelectedIndex = 1;
             host.Settle();
             ToggleButton Chip(string name) => Descendants<ToggleButton>(choices).Single(button => Equals(button.Content, name));

@@ -221,8 +221,8 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         };
         _commandsPage = commandsPage;
         _commandsSection = botPage is null
-            ? new("Команды", PackIconLucideKind.Terminal, commandsPage, key: SectionKeys.Commands)
-            : new("Бот", PackIconLucideKind.Bot, botPage, key: SectionKeys.Bot);
+            ? new("Команды", PackIconLucideKind.Terminal, commandsPage, key: SectionKeys.Commands) { KeepAlive = true }
+            : new("Бот", PackIconLucideKind.Bot, botPage, key: SectionKeys.Bot) { KeepAlive = true };
         _botMessagingNavigation = botMessagingNavigation;
         if (_botMessagingNavigation is not null)
         {

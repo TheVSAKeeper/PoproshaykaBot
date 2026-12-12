@@ -36,6 +36,9 @@ namespace PoproshaykaBot.Wpf.Tests.Shell;
 [Apartment(ApartmentState.STA)]
 public sealed class SettingsNavigationSaveTests
 {
+    [OneTimeSetUp]
+    public void RegisterPackUris() => PackScheme.Ensure();
+
     [TestCase(true)]
     [TestCase(false)]
     public async Task Pending_save_preserves_the_draft_and_the_confirmed_destination(bool saveOnLeave)
@@ -179,7 +182,7 @@ public sealed class SettingsNavigationSaveTests
         await using var harness = new Harness();
 
         Assert.That(harness.Shell.Sections.Where(section => section.KeepAlive).Select(section => section.Key),
-            Is.EquivalentTo(new[] { SectionKeys.Overview, SectionKeys.Multistream, SectionKeys.Users, SectionKeys.Streams }));
+            Is.EquivalentTo(new[] { SectionKeys.Overview, SectionKeys.Multistream, SectionKeys.Users, SectionKeys.Streams, SectionKeys.Commands }));
         Assert.That(harness.Shell.FindSectionByKey(SectionKeys.Settings)?.KeepAlive, Is.False);
     }
 
