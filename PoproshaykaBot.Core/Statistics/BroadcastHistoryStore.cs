@@ -176,6 +176,29 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         return names;
     }
 
+    public IReadOnlyList<BroadcastTimelineEntry> GetVisibleTimeline()
+    {
+        var timeline = new List<BroadcastTimelineEntry>();
+        lock (_syncLock)
+        {
+            foreach (var broadcast in _state.Broadcasts.Where(static b => !b.IsHidden).OrderBy(static b => b.StartedAt))
+            {
+                foreach (var platform in broadcast.Platforms)
+                {
+                    var end = platform.EndedAt > platform.StartedAt
+                        ? platform.EndedAt
+                        : broadcast.EndedAt > broadcast.StartedAt ? broadcast.EndedAt : platform.StartedAt;
+                    timeline.Add(new(
+                        broadcast.Id, platform.Platform, platform.Channel, platform.ChannelId, platform.StreamId,
+                        string.IsNullOrWhiteSpace(platform.Title) ? broadcast.Title : platform.Title,
+                        broadcast.StartedAt, platform.StartedAt, end));
+                }
+            }
+        }
+
+        return timeline;
+    }
+
     public virtual BroadcastHistoryDocument Load()
     {
         lock (_syncLock)

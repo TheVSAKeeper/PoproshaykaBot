@@ -17,6 +17,7 @@ using PoproshaykaBot.Core.Platforms.Auth;
 using PoproshaykaBot.Core.Settings;
 using PoproshaykaBot.Core.Settings.Chat;
 using PoproshaykaBot.Core.Settings.Stores;
+using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Streaming.Switching;
 using PoproshaykaBot.Core.Twitch.Chat;
@@ -125,6 +126,50 @@ internal sealed class ChatImprovementsWpfTests
             Assert.That(tile.PrimaryChat.CanSignInBrowser, Is.True);
             Assert.That(tile.PrimaryChat.CanResetBrowserSession, Is.False);
         }
+    }
+
+    [Test]
+    public async Task MultiplatformChatTile_RefreshesStreamMatchForExistingMessage()
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings.json"));
+        using var history = new ChatHistoryManager(settings, bus);
+        var store = new BroadcastHistoryStore(null, Path.Combine(_tempDir, "broadcasts.json"), Path.Combine(_tempDir, "sessions.json"));
+        var start = new DateTimeOffset(2026, 11, 23, 12, 0, 0, TimeSpan.Zero);
+        history.AddMessage(new()
+        {
+            Platform = StreamingPlatform.YouTube, ChannelId = "UC1", Channel = "YouTube",
+            MessageId = "message", UserId = "author", DisplayName = "Автор", Message = "Привет",
+            Timestamp = start.UtcDateTime.AddSeconds(42),
+        });
+        var launcher = new StubShellLauncher();
+        using var tile = new MultiplatformChatTileViewModel(history, bus, broadcastHistoryStore: store, shellLauncher: launcher);
+        var row = tile.Items.OfType<ChatFeedMessageItemViewModel>().Single();
+        var broadcast = new BroadcastRecord
+        {
+            StartedAt = start, EndedAt = start.AddHours(1),
+            Platforms =
+            [
+                new()
+                {
+                    Platform = StreamingPlatform.YouTube, ChannelId = "UC1", StreamId = "abc123",
+                    StartedAt = start, EndedAt = start.AddHours(1), Title = "Вечерний эфир",
+                },
+            ],
+        };
+        Assert.That(store.TryAppend(broadcast), Is.True);
+        var online = new StreamWentOnline(StreamingPlatform.YouTube, "YouTube", null);
+        await bus.PublishAsync(online);
+
+        Assert.That(tile.Items.OfType<ChatFeedStreamDividerItemViewModel>().Single().Label, Does.Contain("Вечерний эфир"));
+        await tile.OpenRecordingCommand.ExecuteAsync(row);
+        Assert.That(launcher.Opened, Is.EqualTo(new[] { "https://www.youtube.com/watch?v=abc123&t=42s" }));
+
+        Assert.That(store.TrySetHidden(broadcast.Id, true), Is.True);
+        await bus.PublishAsync(online);
+        Assert.That(tile.Items.OfType<ChatFeedMessageItemViewModel>().Single(), Is.SameAs(row));
+        Assert.That(tile.Items.OfType<ChatFeedStreamDividerItemViewModel>().Any(d => d.IsStreamBoundary), Is.False);
+        Assert.That(tile.OpenRecordingCommand.CanExecute(row), Is.False);
     }
 
     [Test]

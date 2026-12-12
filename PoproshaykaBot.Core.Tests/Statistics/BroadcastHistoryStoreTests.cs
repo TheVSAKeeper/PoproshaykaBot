@@ -88,6 +88,33 @@ public sealed partial class BroadcastHistoryStoreTests
     }
 
     [Test]
+    public void GetVisibleTimeline_UsesBroadcastOrderAndPlatformIntervals()
+    {
+        var earlier = CreateTwitchRecord("channel", 10);
+        var later = CreateYouTubeOnlyRecord("other", 12);
+        var platform = later.Platforms[0];
+        platform.StreamId = "video";
+        platform.ChannelId = "UC1";
+        platform.StartedAt = later.StartedAt.AddMinutes(2);
+        var hidden = CreateTwitchRecord("hidden", 2, later.StartedAt.AddDays(1));
+        hidden.IsHidden = true;
+        Assert.That(_store.TryAppend(later), Is.True);
+        Assert.That(_store.TryAppend(hidden), Is.True);
+        Assert.That(_store.TryAppend(earlier), Is.True);
+
+        var timeline = _store.GetVisibleTimeline();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(timeline.Select(item => item.BroadcastId), Is.EqualTo(new[] { earlier.Id, later.Id }));
+            Assert.That(timeline[1].StartedAt, Is.EqualTo(platform.StartedAt));
+            Assert.That(timeline[1].EndedAt, Is.EqualTo(platform.EndedAt));
+            Assert.That(timeline[1].StreamId, Is.EqualTo("video"));
+            Assert.That(timeline[1].ChannelId, Is.EqualTo("UC1"));
+        }
+    }
+
+    [Test]
     public void GetChannelNames_PreservesPlatformFirstNameAndHiddenChannels()
     {
         var first = CreateTwitchRecord("  Twitch name  ", 10);
