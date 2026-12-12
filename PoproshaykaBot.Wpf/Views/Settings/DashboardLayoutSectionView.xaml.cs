@@ -45,6 +45,7 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
     private TextBlock? _shareHint;
     private double _scale = 1;
     private Size _canvas;
+    private bool _refreshOnShow;
 
     public DashboardLayoutSectionView()
     {
@@ -53,6 +54,7 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         DataContextChanged += OnDataContextChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         PreviewArea.SizeChanged += OnPreviewAreaSizeChanged;
         PreviewBox.SizeChanged += OnPreviewSizeChanged;
 
@@ -191,6 +193,14 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
     private void OnLayoutChanged(object? sender, EventArgs e)
     {
         RebuildPreview();
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (IsVisible && _refreshOnShow)
+        {
+            RebuildPreview();
+        }
     }
 
     private void OnPreviewAreaSizeChanged(object sender, SizeChangedEventArgs e)
@@ -415,6 +425,15 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
 
     private void RebuildPreview()
     {
+        // Общий черновик перечитывается и при входе на страницу каналов.
+        // Для скрытого раздела достаточно отрисовать последнюю версию при показе.
+        _refreshOnShow = _viewModel is not null && IsLoaded && !IsVisible;
+
+        if (_refreshOnShow)
+        {
+            return;
+        }
+
         HideDropHint();
 
         PreviewBox.Child = null;
@@ -693,13 +712,21 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
             Cursor = Cursors.SizeAll,
             Tag = tile.TypeId,
             Child = content,
-            ContextMenu = BuildContextMenu(tile),
+            ContextMenu = new ContextMenu(),
         };
 
         border.SetResourceReference(Border.BackgroundProperty, ThemeKeys.BgSurface);
         border.SetResourceReference(Border.BorderBrushProperty, ThemeKeys.BorderSubtle);
 
         border.PreviewMouseLeftButtonDown += OnMiniatureMouseDown;
+        border.ContextMenuOpening += (_, _) =>
+        {
+            // WPF ищет меню до события открытия. Сами пункты нужны только при первом вызове.
+            if (!border.ContextMenu.HasItems)
+            {
+                PopulateContextMenu(border.ContextMenu, tile);
+            }
+        };
 
         return border;
     }
@@ -724,9 +751,8 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         return line;
     }
 
-    private ContextMenu BuildContextMenu(DashboardTileViewModel tile)
+    private void PopulateContextMenu(ContextMenu menu, DashboardTileViewModel tile)
     {
-        var menu = new ContextMenu();
         var record = _viewModel?.Record(tile.TypeId);
         var meta = _viewModel?.Meta(tile.TypeId);
 
@@ -757,8 +783,6 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         };
 
         menu.Items.Add(removeItem);
-
-        return menu;
     }
 
     private static MenuItem BuildMaxSizeMenu(string label, IReadOnlyList<int> presets, int? overrideValue, int? typeDefault, Action<int?> setValue)
