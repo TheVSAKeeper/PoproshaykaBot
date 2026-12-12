@@ -17,6 +17,7 @@ using PoproshaykaBot.Wpf.Views.Tiles;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.Tests.Tiles;
 
@@ -272,6 +273,31 @@ public sealed class MultiplatformChatTileAppearanceTests
         Layout(view);
 
         Assert.That(tile.FeedFontSize, Is.EqualTo(MultiplatformChatTileViewModel.DefaultFeedFontSize));
+    }
+
+    [Test]
+    public void Ширину_ленты_задаёт_видимая_область_при_сужении_и_расширении_плитки()
+    {
+        using var fixture = CreateFixture(seedMessages: true);
+        using var tile = fixture.CreateTile();
+        var view = new MultiplatformChatTileView { DataContext = tile };
+        var feed = (ListBox)view.FindName("FeedListBox");
+
+        foreach (var width in new[] { 740, 410, 740 })
+        {
+            view.Measure(new(width, 420));
+            view.Arrange(new(0, 0, width, 420));
+            view.UpdateLayout();
+
+            var row = feed.ItemContainerGenerator.ContainerFromIndex(0);
+            var panel = (VirtualizingStackPanel)VisualTreeHelper.GetParent(row);
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(panel.ViewportWidth, Is.Positive.And.LessThanOrEqualTo(width));
+                Assert.That(panel.DesiredSize.Width, Is.EqualTo(panel.ViewportWidth).Within(1));
+                Assert.That(panel.ActualWidth, Is.EqualTo(panel.ViewportWidth).Within(1));
+            }
+        }
     }
 
     private static void Layout(UserControl view)
