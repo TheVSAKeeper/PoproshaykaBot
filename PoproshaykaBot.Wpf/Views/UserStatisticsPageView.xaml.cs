@@ -3,6 +3,7 @@ using PoproshaykaBot.Wpf.ViewModels;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation.Peers;
+using System.Windows.Controls;
 using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -42,6 +43,7 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
         DataContextChanged += OnDataContextChanged;
         SizeChanged += OnSizeChanged;
         RatingList.SizeChanged += OnRatingListSizeChanged;
+        IsVisibleChanged += OnIsVisibleChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -78,6 +80,24 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
         ApplyRankColumn();
         ApplyResponsiveLayout();
         ScrollToSelected();
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            // Иначе отложенный поиск может сработать уже после TrySelect из чата или истории.
+            if (SearchBox.GetBindingExpression(TextBox.TextProperty) is { IsDirty: true } search)
+            {
+                search.UpdateSource();
+            }
+        }
+        else if (IsLoaded)
+        {
+            OuterInspectorScroll.ScrollToTop();
+            ProfileStatsScroll.ScrollToTop();
+            ScrollToSelected();
+        }
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -213,6 +233,12 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
             return;
         }
 
-        _ = Dispatcher.InvokeAsync(() => RatingList.ScrollIntoView(row), DispatcherPriority.Loaded);
+        _ = Dispatcher.InvokeAsync(() =>
+        {
+            if (ReferenceEquals(row, _viewModel?.SelectedRow))
+            {
+                RatingList.ScrollIntoView(row);
+            }
+        }, DispatcherPriority.Loaded);
     }
 }

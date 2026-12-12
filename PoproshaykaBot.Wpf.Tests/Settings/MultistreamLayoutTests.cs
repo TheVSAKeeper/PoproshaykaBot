@@ -78,6 +78,31 @@ public sealed class MultistreamLayoutTests
         }
     }
 
+    [Test]
+    public async Task Reopening_channels_hides_previously_revealed_credentials()
+    {
+        await using var harness = CreateHarness();
+        harness.Page.OpenPlatform(StreamingPlatform.YouTube);
+        harness.Page.SelectPlatformStepCommand.Execute(MultistreamPlatformStep.Access);
+        var view = new MultistreamPageView { DataContext = harness.Page };
+        var parent = HostWithMainWindowFont(view);
+        using var host = VisualTestHost.Show(new Window { Content = parent });
+        host.Settle();
+
+        var inputs = Descendants<KeepShell.Views.Controls.RevealableTextBox>(view).Where(input => input.IsVisible).ToArray();
+        Assert.That(inputs, Is.Not.Empty);
+        foreach (var input in inputs)
+        {
+            input.IsRevealed = true;
+        }
+
+        parent.Visibility = Visibility.Collapsed;
+        parent.Visibility = Visibility.Visible;
+        host.Settle();
+
+        Assert.That(inputs.Select(input => input.IsRevealed), Is.All.False);
+    }
+
     [TestCase(1660, 980, 1.0, Description = "1920x1080 wide")]
     [TestCase(1180, 800, 1.0, Description = "1440x900 wide")]
     [TestCase(1020, 700, 1.0, Description = "1280x800 wide")]

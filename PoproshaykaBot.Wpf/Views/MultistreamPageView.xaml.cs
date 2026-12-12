@@ -5,6 +5,7 @@ using System.Windows.Media;
 using System.Windows.Threading;
 using KeepShell.Bootstrap;
 using KeepShell.Views;
+using KeepShell.Views.Controls;
 using PoproshaykaBot.Wpf.ViewModels;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -49,6 +50,13 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
         };
         IsVisibleChanged += (_, _) =>
         {
+            if (!IsVisible)
+            {
+                // Скрытый PageHost сохраняет и вложенные шаблоны, включая другие вкладки.
+                MaskCredentials(this);
+                DetailScroll.ScrollToTop();
+            }
+
             if (_page is { } page)
             {
                 page.Status.SetPageOnScreen(IsVisible);
@@ -70,6 +78,20 @@ public partial class MultistreamPageView : UserControl, IView<MultistreamPageVie
     {
         get => (bool)GetValue(IsAutomationButtonWrappedProperty);
         set => SetValue(IsAutomationButtonWrappedProperty, value);
+    }
+
+    private static void MaskCredentials(DependencyObject root)
+    {
+        if (root is RevealableTextBox field)
+        {
+            field.SetCurrentValue(RevealableTextBox.IsRevealedProperty, false);
+            return;
+        }
+
+        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
+        {
+            MaskCredentials(VisualTreeHelper.GetChild(root, i));
+        }
     }
 
     private void OnLoaded(object sender, RoutedEventArgs e)

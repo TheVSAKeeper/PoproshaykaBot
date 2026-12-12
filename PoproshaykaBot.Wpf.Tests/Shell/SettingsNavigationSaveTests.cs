@@ -174,6 +174,16 @@ public sealed class SettingsNavigationSaveTests
     }
 
     [Test]
+    public async Task Only_frequently_reopened_expensive_pages_keep_their_visual_tree()
+    {
+        await using var harness = new Harness();
+
+        Assert.That(harness.Shell.Sections.Where(section => section.KeepAlive).Select(section => section.Key),
+            Is.EquivalentTo(new[] { SectionKeys.Overview, SectionKeys.Multistream, SectionKeys.Users, SectionKeys.Streams }));
+        Assert.That(harness.Shell.FindSectionByKey(SectionKeys.Settings)?.KeepAlive, Is.False);
+    }
+
+    [Test]
     public async Task Navigation_exposes_channels_and_profiles_and_routes_chat_youtube_setup_in_one_click()
     {
         await using var harness = new Harness();

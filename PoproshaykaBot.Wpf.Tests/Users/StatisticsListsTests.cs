@@ -65,6 +65,89 @@ public class StatisticsListsTests
     }
 
     [Test]
+    public void Возврат_к_тому_же_зрителю_снова_показывает_его_строку()
+    {
+        using var page = CreateUsersPage(80);
+        var view = new UserStatisticsPageView { DataContext = page };
+        var parent = new Border { Child = view };
+        using var host = VisualTestHost.Show(new Window { Content = parent }, 1024, 640);
+        host.Settle();
+        var list = (ListBox)view.FindName("RatingList")!;
+        Assert.That(page.TrySelect("79"), Is.True);
+        host.Settle();
+        list.ScrollIntoView(list.Items[0]);
+        host.Settle();
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Null);
+
+        parent.Visibility = Visibility.Collapsed;
+        Assert.That(page.TrySelect("79"), Is.True);
+        parent.Visibility = Visibility.Visible;
+        host.Settle();
+
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+    }
+
+    [Test]
+    public void Отложенный_поиск_завершается_до_перехода_из_истории_к_зрителю()
+    {
+        using var page = CreateUsersPage(80);
+        var view = new UserStatisticsPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1024, 640);
+        host.Settle();
+        var search = (TextBox)view.FindName("SearchBox")!;
+        search.SetCurrentValue(TextBox.TextProperty, "несуществующий");
+        Assert.That(page.FilterText, Is.Empty);
+
+        view.Visibility = Visibility.Collapsed;
+        Assert.That(page.FilterText, Is.EqualTo(search.Text));
+        Assert.That(page.TrySelect("79"), Is.True);
+        view.Visibility = Visibility.Visible;
+        host.Settle();
+
+        Assert.That(search.Text, Is.Empty);
+        Assert.That(page.SelectedRow?.UserId, Is.EqualTo("79"));
+    }
+
+    [TestCase(1660, 940)]
+    [TestCase(970, 920)]
+    public void При_возврате_в_историю_видны_выбранный_эфир_и_исходное_деление_панелей(int width, int height)
+    {
+        using var page = CreateStreamsPage(Enumerable.Range(0, 80).Select(index => Session(index, segments: 1)).ToArray());
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, width, height);
+        host.Settle();
+        var list = (ListBox)view.FindName("SessionsList")!;
+        var grid = (Grid)view.FindName("PageGrid")!;
+        var wide = grid.ColumnDefinitions.Count == 3;
+        var original = wide ? grid.ColumnDefinitions[2].Width : grid.RowDefinitions[3].Height;
+        if (wide)
+        {
+            grid.ColumnDefinitions[2].Width = new GridLength(original.Value + 48);
+        }
+        else
+        {
+            grid.RowDefinitions[3].Height = new GridLength(original.Value + 1, GridUnitType.Star);
+        }
+
+        list.SelectedIndex = list.Items.Count - 1;
+        host.Settle();
+        list.ScrollIntoView(list.Items[0]);
+        host.Settle();
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Null);
+
+        view.Visibility = Visibility.Collapsed;
+        page.OnEnter();
+        view.Visibility = Visibility.Visible;
+        host.Settle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(wide ? grid.ColumnDefinitions[2].Width : grid.RowDefinitions[3].Height, Is.EqualTo(original));
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+        }
+    }
+
+    [Test]
     public void Сортировка_рейтинга_переиспользует_контейнеры_строк()
     {
         var page = CreateUsersPage(80);

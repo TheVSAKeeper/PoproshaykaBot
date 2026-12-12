@@ -204,12 +204,21 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             _statisticsPage.StatusReported += OnOverviewStatusReported;
         }
 
-        _statisticsSection = new("Пользователи", PackIconLucideKind.Users, statisticsPage, key: SectionKeys.Users) { StartsGroup = true };
+        // PageHost создаёт эти тяжёлые представления при первом входе. Данные и черновики
+        // по-прежнему обновляет ActivatePage при каждом переходе.
+        _statisticsSection = new("Пользователи", PackIconLucideKind.Users, statisticsPage, key: SectionKeys.Users)
+        {
+            StartsGroup = true,
+            KeepAlive = true,
+        };
         _streamHistorySection = new(
             "История стримов",
             PackIconLucideKind.History,
             streamHistoryPage,
-            key: SectionKeys.Streams);
+            key: SectionKeys.Streams)
+        {
+            KeepAlive = true,
+        };
         _commandsPage = commandsPage;
         _commandsSection = botPage is null
             ? new("Команды", PackIconLucideKind.Terminal, commandsPage, key: SectionKeys.Commands)
@@ -234,7 +243,10 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         Sections.Add(_overviewSection);
         if (multistreamPage is not null)
         {
-            _multistreamSection = new("Каналы и профили", PackIconLucideKind.Layers, multistreamPage, key: SectionKeys.Multistream);
+            _multistreamSection = new("Каналы и профили", PackIconLucideKind.Layers, multistreamPage, key: SectionKeys.Multistream)
+            {
+                KeepAlive = true,
+            };
             multistreamPage.OverviewRequested += OnMultistreamOverviewRequested;
             Sections.Add(_multistreamSection);
         }

@@ -128,6 +128,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         TrendOverlay.SizeChanged += OnTrendGeometryChanged;
         TrendOverlayProbe.SizeChanged += OnTrendGeometryChanged;
         TrendStrip.ItemContainerGenerator.StatusChanged += OnTrendContainersStatusChanged;
+        IsVisibleChanged += OnIsVisibleChanged;
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
     }
@@ -249,6 +250,20 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             ScrollToSelection(_viewModel);
             UpdateTrendOverlayLabels();
         }
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible || !IsLoaded || _viewModel is null)
+        {
+            return;
+        }
+
+        // Ручное деление панелей действует в пределах одного посещения страницы.
+        UpdateLayoutMode(resetSplit: true);
+        UpdateDetailMode(resetSplit: true);
+        DetailBodyScroll.ScrollToTop();
+        ScrollToSelection(_viewModel);
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -446,7 +461,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         return current.GridUnitType == next.GridUnitType && Math.Abs(current.Value - next.Value) < 0.5;
     }
 
-    private void UpdateDetailMode()
+    private void UpdateDetailMode(bool resetSplit = false)
     {
         var width = DetailSplit.ActualWidth;
 
@@ -461,12 +476,19 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             ? width < DetailSplitWidth * scale
             : width < DetailStackWidth * scale;
 
-        if (_detailApplied && stacked == _detailStacked)
+        if (!resetSplit && _detailApplied && stacked == _detailStacked)
         {
             return;
         }
 
-        RememberDetailSplit();
+        if (resetSplit)
+        {
+            _detailChattersWidth = null;
+        }
+        else
+        {
+            RememberDetailSplit();
+        }
 
         _detailStacked = stacked;
         _detailApplied = true;
@@ -523,7 +545,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         }
     }
 
-    private void UpdateLayoutMode()
+    private void UpdateLayoutMode(bool resetSplit = false)
     {
         var width = ActualWidth;
 
@@ -540,7 +562,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
         var compactStack = ApplyHeightBudget(width, scale, sideBySide);
 
-        if (_layoutApplied && sideBySide == _sideBySide && compactStack == _compactStack)
+        if (!resetSplit && _layoutApplied && sideBySide == _sideBySide && compactStack == _compactStack)
         {
             if (sideBySide)
             {
@@ -554,7 +576,15 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             return;
         }
 
-        RememberSplit();
+        if (resetSplit)
+        {
+            _detailWidth = DetailMinWidth;
+            _detailShare = null;
+        }
+        else
+        {
+            RememberSplit();
+        }
 
         _sideBySide = sideBySide;
         _compactStack = compactStack;
@@ -1123,6 +1153,11 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         _ = Dispatcher.BeginInvoke(
             () =>
             {
+                if (!ReferenceEquals(row, viewModel.SelectedRow))
+                {
+                    return;
+                }
+
                 if (viewModel.IsCardsView)
                 {
                     SessionCards.ScrollIntoView(row);
