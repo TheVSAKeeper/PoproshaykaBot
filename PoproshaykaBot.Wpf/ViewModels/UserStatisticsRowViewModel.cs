@@ -214,9 +214,18 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
 
     public bool MatchesQuery(string query)
     {
-        return Aggregate.Accounts.Any(account =>
-            account.Name.Contains(query, StringComparison.InvariantCultureIgnoreCase)
-            || account.Key.UserId.Contains(query, StringComparison.InvariantCultureIgnoreCase));
+        var accounts = Aggregate.Accounts;
+        for (var index = 0; index < accounts.Count; index++)
+        {
+            var account = accounts[index];
+            if (account.Name.Contains(query, StringComparison.InvariantCultureIgnoreCase)
+                || account.Key.UserId.Contains(query, StringComparison.InvariantCultureIgnoreCase))
+            {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static ViewerAggregateStatistics ToAggregate(UserStatistics source)

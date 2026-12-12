@@ -196,6 +196,29 @@ public class StatisticsListsTests
     }
 
     [Test]
+    public void Пустой_список_и_возврат_всех_строк_публикуются_за_один_проход()
+    {
+        using var users = CreateUsersPage(80);
+        using var streams = CreateStreamsPage(Session(1, 1), Session(2, 1), Session(3, 1));
+        var usersCounts = new List<int>();
+        var streamCounts = new List<int>();
+        users.Users.CollectionChanged += (_, _) => usersCounts.Add(users.Users.Count);
+        streams.SortedSessions.CollectionChanged += (_, _) => streamCounts.Add(streams.SortedSessions.Count);
+
+        users.FilterText = "missing";
+        users.FilterText = "still missing";
+        users.FilterText = string.Empty;
+        streams.SelectedPlatformFilter = PlatformFilterOption.AllOptions.First(static o => o.Platform == StreamingPlatform.YouTube);
+        streams.SelectedPlatformFilter = PlatformFilterOption.All;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(usersCounts, Is.EqualTo(new[] { 0, 80 }));
+            Assert.That(streamCounts, Is.EqualTo(new[] { 0, 3 }));
+        }
+    }
+
+    [Test]
     public void Выбор_скрытого_двойным_фильтром_пользователя_пересобирает_список_за_один_проход()
     {
         var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory, "settings-dual.json"));
@@ -226,14 +249,8 @@ public class StatisticsListsTests
         page.SelectedPlatformFilter = PlatformFilterOption.AllOptions.First(static o => o.Platform == StreamingPlatform.YouTube);
         page.FilterText = "missing";
 
-        var addedEvents = 0;
-        page.Users.CollectionChanged += (_, args) =>
-        {
-            if (args.Action == System.Collections.Specialized.NotifyCollectionChangedAction.Add)
-            {
-                addedEvents++;
-            }
-        };
+        var snapshots = new List<string[]>();
+        page.Users.CollectionChanged += (_, _) => snapshots.Add(page.Users.Select(row => row.UserId).ToArray());
 
         var targetKey = new PlatformUserKey(StreamingPlatform.Twitch, "1");
         var selected = page.TrySelect(targetKey);
@@ -244,7 +261,8 @@ public class StatisticsListsTests
             Assert.That(page.SelectedPlatformFilter, Is.EqualTo(PlatformFilterOption.All));
             Assert.That(page.FilterText, Is.Empty);
             Assert.That(page.SelectedRow?.Key, Is.EqualTo(targetKey));
-            Assert.That(addedEvents, Is.EqualTo(2), "Сброс обоих фильтров должен пересобрать видимый список за один проход, без промежуточного YouTube-прохода");
+            Assert.That(snapshots, Is.EqualTo(new[] { new[] { "1", "2" } }),
+                "Оба фильтра сбрасываются без промежуточного списка");
         }
     }
 

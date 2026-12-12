@@ -203,6 +203,12 @@ public sealed class UserStatisticsChannelSlicesTests
                 Assert.That(page.TrySelect(ytAlice), Is.True, "TrySelect должен находить объединённую строку по любому связанному аккаунту");
             }
 
+            page.FilterText = "  ALICEtw ";
+            Assert.That(page.Users.Single(), Is.SameAs(page.SelectedRow));
+            page.FilterText = "YT_ALICE";
+            Assert.That(page.Users.Single(), Is.SameAs(page.SelectedRow));
+            page.FilterText = string.Empty;
+
             var linkedYtRow = page.SelectedRow!.LinkedAccounts.Single(a => a.Key == ytAlice);
             await page.UnlinkAccountCommand.ExecuteAsync(linkedYtRow);
 

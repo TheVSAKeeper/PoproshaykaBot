@@ -78,7 +78,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
     private List<StreamSessionRowViewModel> _allSessions = [];
     private readonly List<StreamSessionRowViewModel> _visibleSessions = [];
     private readonly RangeObservableCollection<StreamSessionRowViewModel> _sessions = [];
-    private readonly ObservableCollection<StreamSessionRowViewModel> _sortedSessions = [];
+    private readonly RangeObservableCollection<StreamSessionRowViewModel> _sortedSessions = [];
 
     private CancellationTokenSource? _boxArtCancellation;
     private Task _boxArtLoading = Task.CompletedTask;

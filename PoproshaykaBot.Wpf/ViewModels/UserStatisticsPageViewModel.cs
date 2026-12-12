@@ -1,6 +1,7 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using KeepShell.Services.Platform;
+using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Infrastructure;
@@ -51,7 +52,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
     private readonly List<UserStatisticsRowViewModel> _allRows = [];
     private UserStatisticsRowFactory? _rowFactory;
-    private readonly ObservableCollection<UserStatisticsRowViewModel> _rows = [];
+    private readonly RangeObservableCollection<UserStatisticsRowViewModel> _rows = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
     private readonly List<IDisposable> _subscriptions = [];
@@ -568,30 +569,18 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         HasTotalPenalty = totalPenalty > 0;
 
         UserStatisticsRanking.AssignPlaces(_allRows);
-        RebuildView(_allRows);
+        RebuildView();
     }
 
-    private void RebuildView(List<UserStatisticsRowViewModel>? sliceSource = null)
+    private void RebuildView()
     {
-        var source = sliceSource ?? _allRows;
         var selectedKey = SelectedRow?.Key;
         var trimmed = FilterText.Trim();
         var hasTextFilter = trimmed.Length > 0;
         var hasSliceFilter = SelectedSliceOption is not null
             && SelectedSliceOption.Slice.Kind != StatisticsSliceKind.AllChannels;
-        var visible = new List<UserStatisticsRowViewModel>(source.Count);
 
-        foreach (var row in source)
-        {
-            if (hasTextFilter && !row.MatchesQuery(trimmed))
-            {
-                continue;
-            }
-
-            visible.Add(row);
-        }
-
-        _rows.SyncTo(UserStatisticsRanking.Arrange(visible, SortKey, SortDescending));
+        _rows.SyncTo(UserStatisticsRanking.Arrange(_allRows, SortKey, SortDescending, trimmed));
 
         SelectedRow = selectedKey is { } key
             ? _rows.FirstOrDefault(row => row.MatchesAccount(key))
