@@ -139,6 +139,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private bool _isBusy;
 
     private bool _suppressFilterRebuild;
+    private bool _synchronizingRows;
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(SummaryLine))]
@@ -392,6 +393,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     internal bool NeedsPreloadWait => !_isHydrated && _preload is { IsCompleted: false };
 
+    internal bool IsRefreshingRows { get; private set; }
+
     public bool TrySelectAt(int index)
     {
         if (index < 0 || index >= _rows.Count)
@@ -481,7 +484,10 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             _avatars.Request(value.Avatar);
         }
 
-        RebuildAdjustmentTargets(value);
+        if (!_synchronizingRows)
+        {
+            RebuildAdjustmentTargets(value);
+        }
     }
 
     partial void OnFilterTextChanged(string value)
@@ -569,22 +575,35 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         HasTotalPenalty = totalPenalty > 0;
 
         UserStatisticsRanking.AssignPlaces(_allRows);
-        RebuildView();
+        RebuildView(refreshing: true);
     }
 
-    private void RebuildView()
+    private void RebuildView(bool refreshing = false)
     {
-        var selectedKey = SelectedRow?.Key;
+        var selected = SelectedRow;
         var trimmed = FilterText.Trim();
         var hasTextFilter = trimmed.Length > 0;
         var hasSliceFilter = SelectedSliceOption is not null
             && SelectedSliceOption.Slice.Kind != StatisticsSliceKind.AllChannels;
 
-        _rows.SyncTo(UserStatisticsRanking.Arrange(_allRows, SortKey, SortDescending, trimmed));
+        // При замене строки ListBox временно снимает выбор. Канал начисления нужен до конца обновления.
+        _synchronizingRows = true;
+        IsRefreshingRows = refreshing;
+        try
+        {
+            _rows.SyncTo(UserStatisticsRanking.Arrange(_allRows, SortKey, SortDescending, trimmed));
+            SelectedRow = selected is null ? null : _rows.FirstOrDefault(row => row.MatchesAccount(selected.Key));
+        }
+        finally
+        {
+            _synchronizingRows = false;
+            IsRefreshingRows = false;
+        }
 
-        SelectedRow = selectedKey is { } key
-            ? _rows.FirstOrDefault(row => row.MatchesAccount(key))
-            : null;
+        if (refreshing || !ReferenceEquals(selected, SelectedRow))
+        {
+            RebuildAdjustmentTargets(SelectedRow);
+        }
 
         IsFilterActive = hasTextFilter || hasSliceFilter;
         OnPropertyChanged(nameof(HasUsers));
@@ -1152,7 +1171,6 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
         _avatars.Track(trackedTwitchUserIds);
         ApplySliceSummaryAndRebuild();
-        RebuildAdjustmentTargets(SelectedRow);
 
         if (_preload is null || _preload.IsCompleted)
         {

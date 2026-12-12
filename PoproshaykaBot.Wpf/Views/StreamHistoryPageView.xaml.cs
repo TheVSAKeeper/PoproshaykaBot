@@ -887,8 +887,8 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             UpdateLayoutMode();
         }
 
-        if (e.PropertyName is nameof(StreamHistoryPageViewModel.SelectedRow)
-            or nameof(StreamHistoryPageViewModel.IsCardsView))
+        if (e.PropertyName is nameof(StreamHistoryPageViewModel.IsCardsView)
+            || (e.PropertyName is nameof(StreamHistoryPageViewModel.SelectedRow) && !viewModel.IsRefreshingRows))
         {
             ScrollToSelection(viewModel);
         }
@@ -1145,7 +1145,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void ScrollToSelection(StreamHistoryPageViewModel viewModel)
     {
-        if (viewModel.SelectedRow is not { } row)
+        if (viewModel.SelectedRow?.Source.Id is not { } id)
         {
             return;
         }
@@ -1153,7 +1153,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         _ = Dispatcher.BeginInvoke(
             () =>
             {
-                if (!ReferenceEquals(row, viewModel.SelectedRow))
+                if (!ReferenceEquals(viewModel, _viewModel) || viewModel.SelectedRow is not { } row || row.Source.Id != id)
                 {
                     return;
                 }

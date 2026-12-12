@@ -187,7 +187,7 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
             return;
         }
 
-        if (e.PropertyName != nameof(UserStatisticsPageViewModel.SelectedRow))
+        if (e.PropertyName != nameof(UserStatisticsPageViewModel.SelectedRow) || _viewModel?.IsRefreshingRows == true)
         {
             return;
         }
@@ -228,16 +228,17 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
 
     private void ScrollToSelected()
     {
-        if (DataContext is not UserStatisticsPageViewModel { SelectedRow: { } row })
+        if (DataContext is not UserStatisticsPageViewModel { SelectedRow: { } row } page)
         {
             return;
         }
 
+        var key = row.Key;
         _ = Dispatcher.InvokeAsync(() =>
         {
-            if (ReferenceEquals(row, _viewModel?.SelectedRow))
+            if (ReferenceEquals(page, _viewModel) && page.SelectedRow is { } current && current.MatchesAccount(key))
             {
-                RatingList.ScrollIntoView(row);
+                RatingList.ScrollIntoView(current);
             }
         }, DispatcherPriority.Loaded);
     }

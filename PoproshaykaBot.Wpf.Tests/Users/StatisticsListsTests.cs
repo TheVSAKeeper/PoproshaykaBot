@@ -1,4 +1,6 @@
 ﻿using KeepShell.Testing;
+using KeepShell.Services;
+using KeepShell.Services.Modal;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Chat;
 using PoproshaykaBot.Core.Platforms;
@@ -84,6 +86,115 @@ public class StatisticsListsTests
         parent.Visibility = Visibility.Visible;
         host.Settle();
 
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+    }
+
+    [TestCase(15)]
+    [TestCase(-15)]
+    public async Task Обновление_зрителя_сохраняет_позицию_списка_и_канал_начисления(int delta)
+    {
+        var statistics = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        await using var saver = new StatisticsAutoSaver([], [], NullLogger<StatisticsAutoSaver>.Instance);
+        using var page = CreateUsersPage(80, statistics, saver);
+        var user = page.Users[0];
+        var first = new ChannelKey(StreamingPlatform.Twitch, "1001");
+        var second = new ChannelKey(StreamingPlatform.Twitch, "1002");
+        statistics.TrackMessage(first, user.Key, user.Name);
+        statistics.TrackMessage(second, user.Key, user.Name);
+        page.RefreshCommand.Execute(null);
+
+        var view = new UserStatisticsPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1024, 640);
+        host.Settle();
+        var list = (ListBox)view.FindName("RatingList")!;
+        Assert.That(page.TrySelect(user.Key), Is.True);
+        host.Settle();
+        var chosen = page.SelectedAdjustmentTarget!.Target.AsChannelKey == first ? second : first;
+        var other = chosen == first ? second : first;
+        var channels = Descendants<ComboBox>(view).Single(box => box.ItemsSource == page.AdjustmentTargetOptions);
+        channels.SetCurrentValue(ComboBox.SelectedItemProperty, page.AdjustmentTargetOptions.Single(t => t.Target.AsChannelKey == chosen));
+        var messages = page.SelectedRow!.MessageCount;
+        page.AdjustmentText = delta.ToString(UiCulture.Russian);
+        list.ScrollIntoView(list.Items[40]);
+        host.Settle();
+        var scroll = Descendants<ScrollViewer>(list).First();
+        var offset = scroll.VerticalOffset;
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow), Is.Null);
+        Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+
+        statistics.TrackMessage(other, user.Key, user.Name);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow?.Key, Is.EqualTo(user.Key));
+            Assert.That(page.SelectedRow?.MessageCount, Is.EqualTo(messages + 1));
+            Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+            Assert.That(channels.SelectedItem, Is.EqualTo(page.SelectedAdjustmentTarget));
+            Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
+
+            await page.ApplyAdjustmentCommand.ExecuteAsync(null);
+            var applied = statistics.FindViewerById(StatisticsSlice.ForChannel(chosen), user.Key)!;
+            var untouched = statistics.FindViewerById(StatisticsSlice.ForChannel(other), user.Key)!;
+            Assert.That(applied.Points, Is.EqualTo(1 + delta));
+            Assert.That(untouched.Points, Is.EqualTo(2));
+            Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+            page.SortByCommand.Execute(UserStatisticsSortKey.Points);
+            host.Settle();
+            Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
+
+            var next = page.Users[40];
+            Assert.That(page.TrySelect(next.Key), Is.True);
+            statistics.TrackMessage(first, next.Key, next.Name);
+            page.RefreshCommand.Execute(null);
+            host.Settle();
+            Assert.That(page.SelectedRow?.Key, Is.EqualTo(next.Key));
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+            page.FilterText = "несуществующий";
+            Assert.That(page.SelectedAdjustmentTarget, Is.Null);
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Обновление_выбранного_эфира_не_прокручивает_список_обратно(bool cards)
+    {
+        using var page = CreateStreamsPage(out var store, Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        page.ShowHidden = true;
+        page.IsCardsView = cards;
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+        var list = (ListBox)view.FindName(cards ? "SessionCards" : "SessionsList")!;
+        page.TrySelectAt(0);
+        host.Settle();
+        var id = page.SelectedRow!.Source.Id;
+        list.ScrollIntoView(list.Items[35]);
+        host.Settle();
+        var scroll = Descendants<ScrollViewer>(list).First();
+        var offset = scroll.VerticalOffset;
+        Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow), Is.Null);
+
+        Assert.That(store.TrySetHidden(id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(id));
+            Assert.That(page.SelectedRow?.IsHidden, Is.True);
+            Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
+        }
+
+        page.TrySelectAt(1);
+        var next = page.SelectedRow!.Source.Id;
+        Assert.That(store.TrySetHidden(next, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+        Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(next));
         Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
     }
 
@@ -453,10 +564,11 @@ public class StatisticsListsTests
         view.UpdateLayout();
     }
 
-    private UserStatisticsPageViewModel CreateUsersPage(int count)
+    private UserStatisticsPageViewModel CreateUsersPage(
+        int count, UserStatisticsRepository? statistics = null, StatisticsAutoSaver? saver = null)
     {
         var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_directory, "settings.json"));
-        var statistics = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        statistics ??= new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
         var eventBus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
 
         statistics.SeedPlatform(StreamingPlatform.Twitch, Enumerable.Range(0, count)
@@ -469,20 +581,36 @@ public class StatisticsListsTests
 
         return new(
             statistics,
-            null!,
+            saver!,
             new UserRankService(settingsManager),
             new UserPointsManagementService(statistics, settingsManager, eventBus, NullLogger<UserPointsManagementService>.Instance),
             new FakeChannelProvider(),
             settingsManager,
-            null!,
+            new AdjustmentDialogs(),
             eventBus,
             new MemorySettings(),
             FakeAvatarCache.CreateProvider());
     }
 
+    private sealed class AdjustmentDialogs : IDialogService
+    {
+        public void Info(string title, string message) { }
+        public void Warning(string title, string message) => Assert.Fail(message);
+        public void Error(string title, string message) => Assert.Fail(message);
+        public Task<bool> ShowAsync(IDialogViewModel viewModel) => throw new NotSupportedException();
+        public Task<bool> ReplaceAsync(IDialogViewModel viewModel) => throw new NotSupportedException();
+        public bool Confirm(string title, string message, bool defaultYes = false) => throw new NotSupportedException();
+        public bool ConfirmWarning(string title, string message, bool defaultYes = false) => throw new NotSupportedException();
+    }
+
     private StreamHistoryPageViewModel CreateStreamsPage(params BroadcastRecord[] sessions)
     {
-        var store = new BroadcastHistoryStore(
+        return CreateStreamsPage(out _, sessions);
+    }
+
+    private StreamHistoryPageViewModel CreateStreamsPage(out BroadcastHistoryStore store, params BroadcastRecord[] sessions)
+    {
+        store = new BroadcastHistoryStore(
             null,
             Path.Combine(_directory, "broadcasts.json"),
             Path.Combine(_directory, "sessions.json"));

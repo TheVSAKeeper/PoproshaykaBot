@@ -368,6 +368,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
                                         || DetailAverageViewersDelta.Length > 0);
 
     public bool HasSelection => SelectedRow is not null;
+    internal bool IsRefreshingRows { get; private set; }
 
     public bool HasSessions => _allSessions.Count > 0 && !IsEverythingHidden;
     public bool IsEverythingHidden => _allSessions.Count > 0 && !ShowHidden && HiddenCount == _allSessions.Count;
@@ -966,7 +967,15 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         {
             _allSessions = LoadRows();
             _historyVersion = version;
-            RebuildView();
+            IsRefreshingRows = true;
+            try
+            {
+                RebuildView();
+            }
+            finally
+            {
+                IsRefreshingRows = false;
+            }
         }
 
         // Имена каналов и карточки зрителей обновляются независимо от истории.
