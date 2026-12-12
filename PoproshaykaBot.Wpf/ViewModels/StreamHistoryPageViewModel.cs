@@ -964,11 +964,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         }
         else
         {
-            _allSessions = _historyStore.Load().Broadcasts
-                .OrderByDescending(record => record.StartedAt)
-                .Select(GetOrCreateRow)
-                .ToList();
-
+            _allSessions = LoadRows();
             _historyVersion = version;
             RebuildView();
         }
@@ -981,23 +977,32 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         }
     }
 
-    private StreamSessionRowViewModel GetOrCreateRow(BroadcastRecord record, int index)
+    private List<StreamSessionRowViewModel> LoadRows()
     {
-        // После открытия истории у уже записанного эфира меняется только видимость.
-        if (index < _allSessions.Count)
+        var records = _historyStore.Load().Broadcasts;
+        var rows = new List<StreamSessionRowViewModel>(records.Count);
+        var previousIndex = 0;
+        foreach (var record in records.OrderByDescending(record => record.StartedAt))
         {
-            var previous = _allSessions[index];
-            if (previous.Source.Id == record.Id && previous.IsHidden == record.IsHidden)
+            // Новые эфиры сдвигают старые, но не меняют их взаимный порядок.
+            if (previousIndex < _allSessions.Count && _allSessions[previousIndex].Source.Id == record.Id)
             {
-                return previous;
+                var previous = _allSessions[previousIndex++];
+                if (previous.IsHidden == record.IsHidden)
+                {
+                    rows.Add(previous);
+                    continue;
+                }
             }
+
+            rows.Add(new(record)
+            {
+                BoxArt = _boxArt.For(record.Game),
+                SetHiddenCommand = SetSessionHiddenCommand,
+            });
         }
 
-        return new(record)
-        {
-            BoxArt = _boxArt.For(record.Game),
-            SetHiddenCommand = SetSessionHiddenCommand,
-        };
+        return rows;
     }
 
     private static StreamTrendMetric NormalizeMetric(StreamTrendMetric metric)

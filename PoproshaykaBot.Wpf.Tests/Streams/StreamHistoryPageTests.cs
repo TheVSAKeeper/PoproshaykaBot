@@ -9,6 +9,7 @@ using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.Views;
+using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
 using System.Windows;
@@ -459,6 +460,45 @@ public class StreamHistoryPageTests
             Assert.That(page.SelectedRow!.Source.Id, Is.EqualTo(selected.Source.Id));
             Assert.That(page.HiddenCount, Is.EqualTo(1));
             Assert.That(page.ShowDetailDeltas, Is.True);
+        }
+    }
+
+    [TestCase(StreamSortKey.StartedAt, 3, 0)]
+    [TestCase(StreamSortKey.StartedAt, 1, 1)]
+    [TestCase(StreamSortKey.Messages, 3, 1)]
+    public void Изменение_состава_истории_не_заменяет_сдвинутые_строки(StreamSortKey sort, int day, int position)
+    {
+        using var page = Create(new MemorySettings(), Session(0, "One", messages: 400), Session(2, "Two", messages: 100));
+        if (sort == StreamSortKey.Messages)
+        {
+            page.SortOptions[Array.IndexOf(StreamHistoryPageViewModel.SortKeys, sort)].Command.Execute(null);
+        }
+
+        page.TrySelectAt(1);
+        var selected = page.SelectedRow;
+        var rows = page.SortedSessions.ToList();
+        var changes = new List<NotifyCollectionChangedAction>();
+        page.SortedSessions.CollectionChanged += (_, e) => changes.Add(e.Action);
+        var added = Session(day, "Three", messages: 300);
+        Assert.That(_store.TryAppend(added), Is.True);
+        page.RefreshCommand.Execute(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changes, Is.EqualTo(new[] { NotifyCollectionChangedAction.Add }));
+            Assert.That(page.SortedSessions[position].Source.Id, Is.EqualTo(added.Id));
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.SortedSessions.Where(row => row.Source.Id != added.Id), Is.EqualTo(rows));
+        }
+
+        changes.Clear();
+        Assert.That(_store.TrySetHidden(added.Id, true), Is.True);
+        page.RefreshCommand.Execute(null);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(changes, Is.EqualTo(new[] { NotifyCollectionChangedAction.Remove }));
+            Assert.That(page.SortedSessions, Is.EqualTo(rows));
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
         }
     }
 

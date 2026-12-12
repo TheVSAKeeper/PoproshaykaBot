@@ -21,6 +21,18 @@ public static class CollectionSync
 
         var common = Math.Min(collection.Count, items.Count);
 
+        // Одна вставка или удаление сдвигает неизменные строки целиком.
+        if (items.Count == collection.Count + 1)
+        {
+            common = FindChangeIndex(collection, items);
+            collection.Insert(common, items[common]);
+        }
+        else if (collection.Count == items.Count + 1)
+        {
+            common = FindChangeIndex(items, collection);
+            collection.RemoveAt(common);
+        }
+
         for (var index = 0; index < common; index++)
         {
             if (!ReferenceEquals(collection[index], items[index]))
@@ -38,5 +50,17 @@ public static class CollectionSync
         {
             collection.Add(items[index]);
         }
+    }
+
+    private static int FindChangeIndex<T>(IReadOnlyList<T> shorter, IReadOnlyList<T> longer)
+        where T : class
+    {
+        var index = shorter.Count;
+        while (index > 0 && ReferenceEquals(shorter[index - 1], longer[index]))
+        {
+            index--;
+        }
+
+        return index;
     }
 }
