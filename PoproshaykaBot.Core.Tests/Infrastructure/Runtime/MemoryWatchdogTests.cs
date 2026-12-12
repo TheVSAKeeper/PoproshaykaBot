@@ -1,14 +1,59 @@
 ﻿using Microsoft.Extensions.Logging;
+using Microsoft.Win32.SafeHandles;
 using PoproshaykaBot.Core.Diagnostics;
 using PoproshaykaBot.Core.Infrastructure.Runtime;
 using PoproshaykaBot.Core.Tests.Server;
 using System.ComponentModel;
+using System.Diagnostics;
 
 namespace PoproshaykaBot.Core.Tests.Infrastructure.Runtime;
 
 [TestFixture]
 public sealed class MemoryWatchdogTests
 {
+    [Test]
+    public void Без_доступа_к_счётчикам_нужен_резервный_замер_вместо_нуля()
+    {
+        using var unavailable = new SafeProcessHandle();
+
+        Assert.That(ProcessTree.TryReadPrivateBytes(unavailable), Is.Null);
+    }
+
+    [Test]
+    public void Память_дочернего_процесса_учитывается_по_имени_даже_при_цикле_в_снимке()
+    {
+        using var child = Process.Start(new ProcessStartInfo(Path.Combine(Environment.SystemDirectory, "sort.exe"))
+        {
+            UseShellExecute = false,
+            CreateNoWindow = true,
+            RedirectStandardInput = true,
+        })!;
+
+        try
+        {
+            var parents = new Dictionary<int, int>
+            {
+                [child.Id] = Environment.ProcessId,
+                [Environment.ProcessId] = child.Id,
+            };
+            var direct = ProcessTree.TryReadPrivateBytes(child.SafeHandle);
+            var result = ProcessTree.ChildProcesses(new RecordingLogger<MemoryWatchdog>(), parents).Single();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(direct, Is.Positive);
+                Assert.That(result.Name, Is.EqualTo(child.ProcessName));
+                Assert.That(result.Count, Is.EqualTo(1));
+                Assert.That(result.Bytes, Is.Positive);
+            }
+        }
+        finally
+        {
+            child.StandardInput.Close();
+            child.WaitForExit();
+        }
+    }
+
     [TestCase(typeof(OutOfMemoryException))]
     [TestCase(typeof(Win32Exception))]
     public void Ошибка_своего_процесса_пропускает_тик_а_следующий_снова_проверяет_порог(Type errorType)
@@ -34,7 +79,7 @@ public sealed class MemoryWatchdogTests
         {
             Assert.That(sink.Last, Is.Null);
             Assert.That(sink.CaptureHistory().Single().Stage, Is.EqualTo(MemorySampleStage.OwnProcess));
-            Assert.That(logger.Entries.Where(entry => entry.Level == LogLevel.Warning).Single().Exception, Is.SameAs(exception));
+            Assert.That(logger.Entries.Single(entry => entry.Level == LogLevel.Warning).Exception, Is.SameAs(exception));
             Assert.That(stopped, Is.False);
         }
 

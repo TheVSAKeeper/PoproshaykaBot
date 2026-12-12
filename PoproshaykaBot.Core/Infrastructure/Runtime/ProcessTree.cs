@@ -1,4 +1,5 @@
 ﻿using Microsoft.Extensions.Logging;
+using Microsoft.Win32.SafeHandles;
 using PoproshaykaBot.Core.Diagnostics;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -13,7 +14,31 @@ internal static class ProcessTree
     public static long SelfMemoryBytes()
     {
         using var process = Process.GetCurrentProcess();
-        return process.PrivateMemorySize64;
+        return PrivateBytes(process);
+    }
+
+    private static long PrivateBytes(Process process)
+    {
+        const uint ProcessQueryLimitedInformation = 0x1000;
+
+        if (!OperatingSystem.IsWindows())
+        {
+            return process.PrivateMemorySize64;
+        }
+
+        // В .NET 10 PrivateMemorySize64 запрашивает системную таблицу процессов для каждого нового Process.
+        using var handle = OpenProcess(ProcessQueryLimitedInformation, false, process.Id);
+        return TryReadPrivateBytes(handle) ?? process.PrivateMemorySize64;
+    }
+
+    internal static long? TryReadPrivateBytes(SafeProcessHandle handle)
+    {
+        if (handle.IsInvalid || !GetProcessMemoryInfo(handle, out var counters, (uint)Marshal.SizeOf<ProcessMemoryCountersEx>()))
+        {
+            return null;
+        }
+
+        return checked((long)counters.PrivateUsage);
     }
 
     public static IReadOnlyList<ChildProcessUsage> ChildProcesses(ILogger logger, Dictionary<int, int> parentByPid)
@@ -61,7 +86,7 @@ internal static class ProcessTree
                     using var child = Process.GetProcessById(childPid);
                     var name = string.IsNullOrWhiteSpace(child.ProcessName) ? UnknownProcessName : child.ProcessName;
                     var previous = byName.GetValueOrDefault(name);
-                    byName[name] = (previous.Count + 1, previous.Bytes + child.PrivateMemorySize64);
+                    byName[name] = (previous.Count + 1, previous.Bytes + PrivateBytes(child));
                 }
                 catch (Exception exception) when (exception is not OutOfMemoryException)
                 {
@@ -114,6 +139,29 @@ internal static class ProcessTree
         }
 
         return map;
+    }
+
+    [DllImport("kernel32.dll", SetLastError = true)]
+    private static extern SafeProcessHandle OpenProcess(uint desiredAccess, [MarshalAs(UnmanagedType.Bool)] bool inheritHandle, int processId);
+
+    [DllImport("psapi.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool GetProcessMemoryInfo(SafeProcessHandle process, out ProcessMemoryCountersEx counters, uint size);
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct ProcessMemoryCountersEx
+    {
+        public uint Size;
+        public uint PageFaultCount;
+        public nuint PeakWorkingSetSize;
+        public nuint WorkingSetSize;
+        public nuint QuotaPeakPagedPoolUsage;
+        public nuint QuotaPagedPoolUsage;
+        public nuint QuotaPeakNonPagedPoolUsage;
+        public nuint QuotaNonPagedPoolUsage;
+        public nuint PagefileUsage;
+        public nuint PeakPagefileUsage;
+        public nuint PrivateUsage;
     }
 
     [DllImport("kernel32.dll", SetLastError = true)]
