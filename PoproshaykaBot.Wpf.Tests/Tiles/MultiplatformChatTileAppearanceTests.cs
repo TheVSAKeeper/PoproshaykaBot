@@ -300,6 +300,56 @@ public sealed class MultiplatformChatTileAppearanceTests
         }
     }
 
+    [TestCase(410, 820)]
+    [TestCase(740, 520)]
+    public void Уменьшение_плитки_сохраняет_следование_за_чатом_и_место_чтения(int width, int height)
+    {
+        using var fixture = CreateFixture();
+        fixture.SeedWrappingMessages();
+        using var tile = fixture.CreateTile();
+        var view = new MultiplatformChatTileView { DataContext = tile };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 740, 820);
+        host.Settle();
+
+        var feed = (ListBox)view.FindName("FeedListBox");
+        var last = feed.Items.Count - 1;
+        var panel = (VirtualizingStackPanel)VisualTreeHelper.GetParent(feed.ItemContainerGenerator.ContainerFromIndex(last));
+        var scroll = panel.ScrollOwner;
+        var initial = scroll.ViewportHeight;
+        Assert.That(tile.IsPinnedToBottom, Is.True);
+
+        Resize(width, height);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(scroll.ViewportHeight, Is.LessThan(initial));
+            Assert.That(tile.IsPinnedToBottom, Is.True);
+            Assert.That(scroll.VerticalOffset, Is.EqualTo(scroll.ScrollableHeight));
+            Assert.That(feed.ItemContainerGenerator.ContainerFromIndex(last), Is.Not.Null);
+        }
+
+        Resize(740, 820);
+        scroll.PageUp();
+        host.Settle();
+        var reading = feed.Items[(int)scroll.VerticalOffset];
+        Assert.That(tile.IsPinnedToBottom, Is.False);
+
+        Resize(width, height);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(tile.IsPinnedToBottom, Is.False);
+            Assert.That(feed.Items[(int)scroll.VerticalOffset], Is.SameAs(reading));
+        }
+
+        void Resize(int newWidth, int newHeight)
+        {
+            host.Window.Width = newWidth;
+            host.Window.Height = newHeight;
+            host.Settle();
+        }
+    }
+
     private static void Layout(UserControl view)
     {
         view.Measure(new(380, 420));
@@ -367,6 +417,25 @@ public sealed class MultiplatformChatTileAppearanceTests
     {
         public MultiplatformChatTileViewModel CreateTile(ISettingsStore? uiSettings = null) =>
             new(history, bus, historySettings, uiSettings: uiSettings);
+
+        public void SeedWrappingMessages()
+        {
+            var start = new DateTime(2026, 11, 21, 16, 0, 0, DateTimeKind.Utc);
+            for (var index = 0; index < 60; index++)
+            {
+                history.AddMessage(new ChatMessageData
+                {
+                    Platform = StreamingPlatform.Twitch,
+                    Channel = "chanA",
+                    ChannelId = "100",
+                    MessageId = $"m-{index}",
+                    Timestamp = start.AddSeconds(index),
+                    UserId = "u1",
+                    DisplayName = "Viewer",
+                    Message = index % 2 == 0 ? "Короткое сообщение" : new string('я', 180),
+                });
+            }
+        }
 
         public void Dispose() => history.Dispose();
     }
