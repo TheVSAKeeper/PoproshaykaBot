@@ -301,7 +301,8 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
         IsBusy = true;
         try
         {
-            var (execution, updatedPreview) = await _pointsTransfer.TransferConfirmedAsync(preview);
+            // Сверка плана и перенос под блокировкой выполняются до первого ожидания записи.
+            var (execution, updatedPreview) = await Task.Run(() => _pointsTransfer.TransferConfirmedAsync(preview));
             if (execution is null)
             {
                 RebuildPreview(updatedPreview);

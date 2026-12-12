@@ -14,6 +14,7 @@ using PoproshaykaBot.Core.YouTube.Client;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Infrastructure.Platforms;
+using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using System.ComponentModel;
 using System.Net.Http;
@@ -401,6 +402,12 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
             }
 
             return false;
+        }
+
+        if (Modal.Current is TransferPointsDialogViewModel transfer &&
+            transfer.ExecuteTransferCommand.ExecutionTask is { IsCompleted: false } pendingTransfer)
+        {
+            await pendingTransfer;
         }
 
         await _streamHistoryPage.FinishHistoryWritesAsync();

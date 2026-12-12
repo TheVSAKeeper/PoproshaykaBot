@@ -9,6 +9,7 @@ using PoproshaykaBot.Core.Dashboard;
 using PoproshaykaBot.Core.Debugging;
 using PoproshaykaBot.Core.Infrastructure.Events;
 using PoproshaykaBot.Core.Infrastructure.Events.Lifecycle;
+using PoproshaykaBot.Core.Infrastructure.Events.Moderation;
 using PoproshaykaBot.Core.Infrastructure.Hosting;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Platforms.Auth;
@@ -19,11 +20,13 @@ using PoproshaykaBot.Core.Settings.Stores;
 using PoproshaykaBot.Core.Statistics;
 using PoproshaykaBot.Core.Streaming;
 using PoproshaykaBot.Core.Twitch.Auth;
+using PoproshaykaBot.Core.Users;
 using KeepShell.Updates;
 using PoproshaykaBot.Wpf.Bootstrap;
 using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.Tests.Support;
 using PoproshaykaBot.Wpf.ViewModels;
+using PoproshaykaBot.Wpf.ViewModels.Dialogs;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.ViewModels.Settings.Contributors;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
@@ -38,6 +41,63 @@ public sealed class SettingsNavigationSaveTests
 {
     [OneTimeSetUp]
     public void RegisterPackUris() => PackScheme.Ensure();
+
+    [Test]
+    public async Task Close_waits_for_the_confirmed_transfer_while_the_dialog_is_busy()
+    {
+        await using var harness = new Harness();
+        var repository = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var source = new ChannelKey(StreamingPlatform.Twitch, "source");
+        var target = new ChannelKey(StreamingPlatform.Twitch, "target");
+        var viewer = new PlatformUserKey(StreamingPlatform.Twitch, "viewer");
+        repository.TrackMessage(source, viewer, "Alice");
+        var entered = new TaskCompletionSource<int>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var subscription = harness.Bus.Subscribe<UserPointsTransferred>(async (_, _) =>
+        {
+            entered.SetResult(Environment.CurrentManagedThreadId);
+            await release.Task;
+        });
+        var dialog = new TransferPointsDialogViewModel(
+            repository, new PointsTransferService(repository, harness.Bus), null,
+            new PointTerm(), DispatchProxy.Create<IDialogService, InertProxy>(), PointsTransferSource.ForChannel(source))
+        {
+            SelectedTarget = new(target, "Второй канал"),
+        };
+        var modal = harness.Shell.Modal;
+        var shown = modal.ShowAsync(dialog);
+        var caller = Environment.CurrentManagedThreadId;
+        var transfer = dialog.ExecuteTransferCommand.ExecuteAsync(null);
+        Task<bool> close;
+        try
+        {
+            await Task.WhenAny(entered.Task, transfer);
+            Assert.That(entered.Task.IsCompletedSuccessfully, Is.True);
+            modal.RequestCancel();
+            close = harness.Shell.RequestCloseAsync();
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(await entered.Task, Is.Not.EqualTo(caller));
+                Assert.That(dialog.CanEditOptions, Is.False);
+                Assert.That(dialog.CloseCommand.CanExecute(null), Is.False);
+                Assert.That(shown.IsCompleted, Is.False);
+                Assert.That(close.IsCompleted, Is.False);
+            }
+        }
+        finally
+        {
+            release.SetResult();
+        }
+
+        Assert.That(await close, Is.True);
+        Assert.That(transfer.IsCompletedSuccessfully, Is.True);
+        Assert.That(dialog.HasCompleted, Is.True);
+        Assert.That(dialog.CanCancel, Is.True);
+        dialog.CloseCommand.Execute(null);
+        Assert.That(await shown, Is.True);
+        Assert.That(repository.QuerySlice(StatisticsSlice.ForChannel(source)), Is.Empty);
+        Assert.That(repository.QuerySlice(StatisticsSlice.ForChannel(target)).Single().MessageCount, Is.EqualTo(1UL));
+    }
 
     [Test]
     public async Task Close_waits_for_the_stream_history_write_without_blocking_the_caller()
