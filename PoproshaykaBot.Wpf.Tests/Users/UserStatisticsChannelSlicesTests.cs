@@ -86,6 +86,30 @@ public sealed class UserStatisticsChannelSlicesTests
     }
 
     [Test]
+    public void Editing_members_of_the_selected_group_updates_the_rating_without_new_messages()
+    {
+        var (repo, catalog, _, page, _) = CreatePage(seedUnattributed: true);
+        using (page)
+        {
+            page.SelectedSliceOption = page.SliceOptions.Single(o => o.Slice.Kind == StatisticsSliceKind.ChannelGroup);
+            var groupId = page.SelectedSliceOption.Id;
+            var version = repo.DataVersion;
+            Assert.That(page.Users, Has.Count.EqualTo(2));
+
+            catalog.Mutate(settings => settings.Groups.Single().Channels.RemoveAll(member => member.Key == YouTubeMain));
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(repo.DataVersion, Is.EqualTo(version));
+                Assert.That(page.SelectedSliceOption.Id, Is.EqualTo(groupId));
+                Assert.That(page.Users.Single().Name, Is.EqualTo("AliceTw"));
+                Assert.That(page.TotalMessages, Is.EqualTo("4"));
+                Assert.That(page.VisibleCountText, Is.EqualTo("Показано 1 из 3"));
+            }
+        }
+    }
+
+    [Test]
     public void Refresh_replaces_only_the_changed_viewer_and_updates_the_selected_place()
     {
         var (repo, _, _, page, _) = CreatePage(seedUnattributed: true);

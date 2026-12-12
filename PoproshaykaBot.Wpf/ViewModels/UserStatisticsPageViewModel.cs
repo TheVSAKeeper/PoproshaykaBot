@@ -50,17 +50,13 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly PointsTransferService _pointsTransfer;
     private readonly ILogger<UserStatisticsPageViewModel>? _logger;
     private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
-    private readonly List<UserStatisticsRowViewModel> _allRows = [];
-    private UserStatisticsRowFactory? _rowFactory;
+    private readonly UserStatisticsRows _sourceRows;
     private (UserStatisticsSortKey Key, bool Descending, string Filter)? _appliedOrder;
     private readonly RangeObservableCollection<UserStatisticsRowViewModel> _rows = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
     private readonly List<IDisposable> _subscriptions = [];
     private IReadOnlyList<StreamingPlatform> _unattributedPlatforms = [];
-    private int _platformSliceCount;
-    private int _allChannelsCount;
-    private long? _loadedStatisticsVersion;
     private bool _isHydrated;
     private bool _isDisposed;
     private bool _summaryUserToggled;
@@ -201,6 +197,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         _dialogService = dialogService;
         _settings = settings;
         _avatars = avatars;
+        _sourceRows = new(userStatistics, avatars);
         _preload = preload;
         _uiDispatcher = uiDispatcher;
         _channelCatalog = channelCatalog;
@@ -328,11 +325,11 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     public TableSortIndicator RankSortIndicator => IndicatorFor(UserStatisticsSortKey.Rank);
 
     public string VisibleCountText => IsFilterActive
-        ? UserStatisticsRanking.DescribeVisibleCount(_rows.Count, _allChannelsCount)
+        ? UserStatisticsRanking.DescribeVisibleCount(_rows.Count, _sourceRows.AllChannelsCount)
         : string.Empty;
 
     public string SelectedPlaceText => SelectedRow is { } row
-        ? UserStatisticsRanking.DescribePlace(row.Place, _platformSliceCount)
+        ? UserStatisticsRanking.DescribePlace(row.Place, _sourceRows.Items.Count)
         : string.Empty;
 
     public IReadOnlyList<UserRankLadderStep> RankLadderSteps => SelectedRow?.RankLadder?.Arrange(IsRankLadderExpanded) ?? [];
@@ -426,7 +423,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             Reload();
         }
 
-        if (_allRows.All(row => !row.MatchesAccount(key)))
+        if (_sourceRows.Items.All(row => !row.MatchesAccount(key)))
         {
             if (SelectedSliceOption.Slice.Kind == StatisticsSliceKind.AllChannels
                 || _userStatistics.FindViewerById(StatisticsSlice.All(), key) is null)
@@ -553,14 +550,12 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     private void ApplySliceSummaryAndRebuild()
     {
-        _platformSliceCount = _allRows.Count;
-
         long totalMessages = 0;
         long totalPoints = 0;
         long totalBonus = 0;
         long totalPenalty = 0;
 
-        foreach (var row in _allRows)
+        foreach (var row in _sourceRows.Items)
         {
             totalMessages += (long)row.MessageCount;
             totalPoints += row.Points;
@@ -568,7 +563,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             totalPenalty += (long)row.PenaltyPoints;
         }
 
-        TotalUsers = _allRows.Count.ToString("N0", UiCulture.Russian);
+        TotalUsers = _sourceRows.Items.Count.ToString("N0", UiCulture.Russian);
         TotalMessages = totalMessages.ToString("N0", UiCulture.Russian);
         TotalPoints = totalPoints.ToString("N0", UiCulture.Russian);
         TotalBonus = totalBonus > 0 ? string.Create(UiCulture.Russian, $"+{totalBonus:N0}") : "0";
@@ -576,7 +571,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         HasTotalBonus = totalBonus > 0;
         HasTotalPenalty = totalPenalty > 0;
 
-        UserStatisticsRanking.AssignPlaces(_allRows);
+        UserStatisticsRanking.AssignPlaces(_sourceRows.Items);
         RebuildView(refreshing: true);
     }
 
@@ -596,7 +591,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             var order = (SortKey, SortDescending, trimmed);
             if (!sameRanking || _appliedOrder != order)
             {
-                _rows.SyncTo(UserStatisticsRanking.Arrange(_allRows, SortKey, SortDescending, trimmed));
+                _rows.SyncTo(UserStatisticsRanking.Arrange(_sourceRows.Items, SortKey, SortDescending, trimmed));
                 _appliedOrder = order;
             }
 
@@ -973,7 +968,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             hasPageFilter: IsFilterActive,
             logger: _logger);
 
-        var previousVersion = _loadedStatisticsVersion;
+        var previousVersion = _sourceRows.Version;
         await _dialogService.ShowAsync(dialog);
         if (_isDisposed)
         {
@@ -981,7 +976,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         }
 
         // Во время показа результата могли прийти новые сообщения или перенос из другой команды.
-        if (previousVersion != _loadedStatisticsVersion || dialog.ExecutionResult is { Result.TransferredCount: > 0 })
+        if (previousVersion != _sourceRows.Version || dialog.ExecutionResult is { Result.TransferredCount: > 0 })
         {
             ReloadChangedStatistics();
         }
@@ -1137,7 +1132,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     private void ReloadChangedStatistics()
     {
-        if (!_isDisposed && _loadedStatisticsVersion != _userStatistics.DataVersion)
+        if (!_isDisposed && _sourceRows.Version != _userStatistics.DataVersion)
         {
             Reload();
         }
@@ -1149,82 +1144,21 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         var version = _userStatistics.DataVersion;
         var channels = RefreshSliceOptions();
 
-        var activeSlice = SelectedSliceOption?.Slice ?? StatisticsSlice.All();
-        var aggregates = _userStatistics.QuerySlice(activeSlice, out _allChannelsCount);
-
-        var settings = _settingsManager.Current.Ranks;
-        if (_rowFactory is null || !_rowFactory.Matches(settings, channels))
-        {
-            _rowFactory = new(settings, channels);
-            _allRows.Clear();
-        }
-
-        // _allRows хранит порядок репозитория. Сортируется только копия для показа.
-        var sameRanking = _allRows.Count > 0 && _allRows.Count == aggregates.Count;
-        Dictionary<ViewerIdentityKey, UserStatisticsRowViewModel>? previousRows = null;
-        var now = DateTimeOffset.Now;
-        var trackedTwitchUserIds = new List<string>(aggregates.Count);
-        for (var index = 0; index < aggregates.Count; index++)
-        {
-            var aggregate = aggregates[index];
-            var twitchAccount = aggregate.Accounts.FirstOrDefault(static a => a.Key.Platform == StreamingPlatform.Twitch);
-            if (twitchAccount is not null)
-            {
-                trackedTwitchUserIds.Add(twitchAccount.Key.UserId);
-            }
-
-            var atIndex = index < _allRows.Count ? _allRows[index] : null;
-            if (atIndex is not null && atIndex.Aggregate.IdentityKey != aggregate.IdentityKey)
-            {
-                // Перенос между каналами меняет порядок обхода счётчиков даже при прежнем рейтинге.
-                previousRows ??= _allRows.ToDictionary(static row => row.Aggregate.IdentityKey);
-            }
-
-            var row = previousRows is null ? atIndex : previousRows.GetValueOrDefault(aggregate.IdentityKey);
-            if (row is not null && row.TryRefreshChannels(aggregate))
-            {
-                row.RefreshActivity(now, ReferenceEquals(row, SelectedRow));
-                if (ReferenceEquals(row, atIndex))
-                {
-                    continue;
-                }
-            }
-            else
-            {
-                sameRanking = false;
-                var avatar = twitchAccount is not null
-                    ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
-                    : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
-                row = _rowFactory.Create(aggregate, avatar);
-            }
-
-            if (atIndex is null)
-            {
-                _allRows.Add(row);
-            }
-            else
-            {
-                _allRows[index] = row;
-            }
-        }
-
-        if (_allRows.Count > aggregates.Count)
-        {
-            _allRows.RemoveRange(aggregates.Count, _allRows.Count - aggregates.Count);
-        }
-
-        _avatars.Track(trackedTwitchUserIds);
-        if (sameRanking)
-        {
-            // Изменение разбивки по каналам не меняет ни общие суммы, ни места в рейтинге.
-            RebuildView(refreshing: true, sameRanking: true);
-        }
-        else
+        var rankingChanged = _sourceRows.Refresh(
+            version,
+            SelectedSliceOption ?? UserStatisticsSliceOption.All,
+            _settingsManager.Current.Ranks,
+            channels,
+            SelectedRow);
+        if (rankingChanged)
         {
             ApplySliceSummaryAndRebuild();
         }
+        else
+        {
+            RebuildView(refreshing: true, sameRanking: true);
+        }
 
-        _loadedStatisticsVersion = version;
         if (_preload is null || _preload.IsCompleted)
         {
             _isHydrated = true;
