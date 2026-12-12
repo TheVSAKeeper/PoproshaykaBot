@@ -222,7 +222,7 @@ public sealed class SettingsNavigationSaveTests
 
         Assert.That(harness.Shell.Sections.Where(section => section.KeepAlive).Select(section => section.Key),
             Is.EquivalentTo(new[] { SectionKeys.Overview, SectionKeys.Multistream, SectionKeys.Users, SectionKeys.Streams, SectionKeys.Commands }));
-        Assert.That(harness.Shell.FindSectionByKey(SectionKeys.Settings)?.KeepAlive, Is.False);
+        Assert.That(harness.Shell.FindSectionByKey(SectionKeys.Settings)?.KeepAlive, Is.True);
     }
 
     [Test]

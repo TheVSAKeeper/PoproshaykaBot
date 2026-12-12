@@ -3,6 +3,7 @@ using KeepShell.Services.Modal;
 using KeepShell.Services.Platform;
 using KeepShell.Testing;
 using KeepShell.ViewModels;
+using KeepShell.Views.Controls;
 using MahApps.Metro.IconPacks;
 using Microsoft.Extensions.Logging.Abstractions;
 using PoproshaykaBot.Core.Chat;
@@ -32,8 +33,10 @@ using UpdateCandidate = KeepShell.Updates.UpdateCandidate;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
+using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Tests.Settings;
 
@@ -262,18 +265,7 @@ public class SettingsBlocksTests
     {
         using var pageVm = CreateFullPageViewModel();
         var view = new SettingsPageView { DataContext = pageVm };
-        var window = new Window
-        {
-            Content = view,
-            Width = 1100,
-            Height = 120,
-            WindowStyle = WindowStyle.None,
-            ShowInTaskbar = false,
-            ShowActivated = false,
-            WindowStartupLocation = WindowStartupLocation.Manual,
-            Left = -32000,
-            Top = -32000,
-        };
+        var window = CreateWindow(view);
 
         try
         {
@@ -303,6 +295,91 @@ public class SettingsBlocksTests
             window.Close();
         }
     }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Возврат_в_настройки_маскирует_пароль_и_прокручивает_к_выбранному_блоку(bool changeSection)
+    {
+        using var pageVm = CreateFullPageViewModel();
+        pageVm.Sections.Selected = pageVm.Sections["obs"];
+        var view = new SettingsPageView { DataContext = pageVm };
+        var password = new RevealableTextBox();
+        ((DockPanel)view.Content).Children.Insert(0, password);
+        var window = CreateWindow(view);
+
+        try
+        {
+            window.Show();
+            view.UpdateLayout();
+            var scroll = (ScrollViewer)view.FindName("SectionScroll")!;
+            password.IsRevealed = true;
+            if (changeSection)
+            {
+                pageVm.Sections.Selected = pageVm.Sections["ranks"];
+                password.Visibility = Visibility.Collapsed;
+                view.UpdateLayout();
+            }
+
+            view.Visibility = Visibility.Collapsed;
+            pageVm.Sections.Restore("obs/server");
+            view.Visibility = Visibility.Visible;
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+
+            Assert.Multiple(() =>
+            {
+                Assert.That(password.IsRevealed, Is.False);
+                Assert.That(pageVm.Sections.SelectedPath, Is.EqualTo("obs/server"));
+                Assert.That(scroll.VerticalOffset, Is.GreaterThan(0));
+            });
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [TestCase("obs")]
+    [TestCase("ranks")]
+    public void UI_Automation_видит_содержимое_впервые_открытого_раздела(string key)
+    {
+        using var pageVm = CreateFullPageViewModel();
+        var view = new SettingsPageView { DataContext = pageVm };
+        var window = CreateWindow(view);
+
+        try
+        {
+            window.Show();
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+
+            var host = (ItemsControl)view.FindName("SectionsHost")!;
+            var section = pageVm.SectionPresentations.Single(item => item.Section.Key == key);
+            var peer = UIElementAutomationPeer.CreatePeerForElement(host).GetChildren()
+                .OfType<ItemAutomationPeer>().Single(item => ReferenceEquals(item.Item, section));
+            Assert.That(peer.GetChildren(), Is.Null.Or.Empty);
+
+            pageVm.Sections.Selected = pageVm.Sections[key];
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+
+            Assert.That(peer.GetChildren(), Is.Not.Null.And.Not.Empty);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    private static Window CreateWindow(SettingsPageView view) => new()
+    {
+        Content = view,
+        Width = 1100,
+        Height = 120,
+        WindowStyle = WindowStyle.None,
+        ShowInTaskbar = false,
+        ShowActivated = false,
+        WindowStartupLocation = WindowStartupLocation.Manual,
+        Left = -32000,
+        Top = -32000,
+    };
 
     [TestCase(0, false, "channel", TestName = "Спай_в_начале_карточки_берёт_первый_блок")]
     [TestCase(100, false, "channel", TestName = "Спай_держит_блок_пока_следующий_заголовок_ниже_кромки")]

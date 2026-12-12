@@ -196,7 +196,10 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         _uiDispatcher = uiDispatcher;
         _disconnectConfirmation = new(uiDispatcher, OnDisconnectConfirmationChanged, timeProvider: timeProvider);
         _uiSettings.WriteFailed += OnUiSettingsWriteFailed;
-        _settingsSection = new("Настройки", PackIconLucideKind.Settings, settingsPage, key: SectionKeys.Settings);
+        _settingsSection = new("Настройки", PackIconLucideKind.Settings, settingsPage, key: SectionKeys.Settings)
+        {
+            KeepAlive = true,
+        };
 
         _statisticsPage = statisticsPage;
         if (_statisticsPage is not null)

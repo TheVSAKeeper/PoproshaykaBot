@@ -1,10 +1,12 @@
 ﻿using PoproshaykaBot.Wpf.ViewModels;
 using KeepShell.Views.Controls;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels.Settings;
 using PoproshaykaBot.Wpf.Views.Settings;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Media;
@@ -21,7 +23,8 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private SettingsSectionList? _sections;
     private string? _blocksSectionKey;
-    private bool _railAutomationRefreshPending;
+    private bool _automationRefreshPending;
+    private bool _restoringScroll;
 
     public SettingsPageView()
     {
@@ -29,6 +32,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
+        IsVisibleChanged += OnIsVisibleChanged;
         DataContextChanged += OnDataContextChanged;
         SectionsHost.ItemContainerGenerator.StatusChanged += OnItemContainersStatusChanged;
     }
@@ -57,7 +61,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
     {
         AttachSections();
         ApplyRailAutomationIds();
-        ScheduleRailAutomationIds();
+        ScheduleAutomationRefresh();
     }
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
@@ -76,7 +80,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         if (IsLoaded)
         {
             AttachSections();
-            ScheduleRailAutomationIds();
+            ScheduleAutomationRefresh();
         }
     }
 
@@ -105,10 +109,53 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         _sections.ChildActivated += OnChildActivated;
         _sections.PropertyChanged += OnSectionsPropertyChanged;
 
-        if (_sections.SelectedChild is { } restored)
+        if (IsVisible && _sections.SelectedChild is not null)
         {
-            _ = Dispatcher.BeginInvoke(() => ScrollToBlock(restored), DispatcherPriority.Loaded);
+            RestoreScroll();
         }
+    }
+
+    private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (!IsVisible)
+        {
+            RevealableInputs.MaskAll(this);
+            ClearBlocksCache();
+        }
+        else if (_sections is not null)
+        {
+            RestoreScroll();
+            ScheduleAutomationRefresh();
+        }
+    }
+
+    private void RestoreScroll()
+    {
+        if (_restoringScroll)
+        {
+            return;
+        }
+
+        // Первая разметка при возврате ещё показывает прежнее смещение.
+        // ScrollChanged не должен менять выбор до перехода к нужному блоку.
+        _restoringScroll = true;
+        _ = Dispatcher.BeginInvoke(() =>
+        {
+            _restoringScroll = false;
+            if (!IsVisible || _sections is null)
+            {
+                return;
+            }
+
+            if (_sections.SelectedChild is { } restored)
+            {
+                ScrollToBlock(restored);
+            }
+            else
+            {
+                SectionScroll.ScrollToTop();
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private void DetachSections()
@@ -135,7 +182,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         {
             ClearBlocksCache();
             SectionScroll.ScrollToVerticalOffset(0);
-            ScheduleRailAutomationIds();
+            ScheduleAutomationRefresh();
         }
     }
 
@@ -146,7 +193,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private void ScrollToBlock(SettingsSubsection child)
     {
-        if (_sections?.Selected is not { } section)
+        if (!IsVisible || _sections?.Selected is not { } section)
         {
             return;
         }
@@ -195,7 +242,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private void SectionScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_sections is not { Selected: { Children.Count: > 0 } section })
+        if (_restoringScroll || !IsVisible || _sections is not { Selected: { Children.Count: > 0 } section })
         {
             return;
         }
@@ -233,26 +280,45 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
     {
         if (sender is ItemContainerGenerator { Status: GeneratorStatus.ContainersGenerated })
         {
-            ScheduleRailAutomationIds();
+            ScheduleAutomationRefresh();
         }
     }
 
-    private void ScheduleRailAutomationIds()
+    private void ScheduleAutomationRefresh()
     {
-        if (_railAutomationRefreshPending)
+        if (_automationRefreshPending)
         {
             return;
         }
 
-        _railAutomationRefreshPending = true;
+        _automationRefreshPending = true;
         _ = Dispatcher.BeginInvoke(() =>
         {
-            _railAutomationRefreshPending = false;
+            _automationRefreshPending = false;
             if (IsLoaded)
             {
                 ApplyRailAutomationIds();
+                RefreshSectionAutomation();
             }
         }, DispatcherPriority.Loaded);
+    }
+
+    private void RefreshSectionAutomation()
+    {
+        if (!IsVisible || UIElementAutomationPeer.FromElement(SectionsHost)?.GetChildren() is not { } items)
+        {
+            return;
+        }
+
+        // UI Automation могла обойти свёрнутый раздел до первого показа.
+        // У его ItemAutomationPeer тогда остался пустой список дочерних полей.
+        foreach (var item in items.OfType<ItemAutomationPeer>())
+        {
+            if (SectionsHost.ItemContainerGenerator.ContainerFromItem(item.Item) is UIElement { IsVisible: true })
+            {
+                item.ResetChildrenCache();
+            }
+        }
     }
 
     private void ApplyRailAutomationIds()
