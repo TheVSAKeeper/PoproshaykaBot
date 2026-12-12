@@ -84,6 +84,31 @@ public sealed class UserStatisticsChannelSlicesTests
     }
 
     [Test]
+    public void Channel_labels_follow_the_snapshot_that_supplied_each_row()
+    {
+        var (_, catalog, _, page, _) = CreatePage(seedUnattributed: false);
+        using (page)
+        {
+            var before = page.Users.Single(row => row.Key.Platform == StreamingPlatform.YouTube);
+            catalog.Mutate(settings => settings.Channels.Single(channel => channel.ChannelId == YouTubeMain.ChannelId).DisplayName = "Новое имя");
+            var after = page.Users.Single(row => row.Key == before.Key);
+            var breakdowns = after.ChannelBreakdowns;
+            var accounts = after.LinkedAccounts;
+            Assert.That(page.TrySelect(before.Key), Is.True);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(before.ChannelBreakdowns.Single().Label, Is.EqualTo("YouTube · Канал A"));
+                Assert.That(after.ChannelBreakdowns.Single().Label, Is.EqualTo("YouTube · Новое имя"));
+                Assert.That(page.SliceOptions.Single(option => option.Slice.Channel == YouTubeMain).Label, Is.EqualTo("YouTube · Новое имя"));
+                Assert.That(page.SelectedRow!.ChannelBreakdowns, Is.SameAs(breakdowns));
+                Assert.That(page.SelectedRow.LinkedAccounts, Is.SameAs(accounts));
+                Assert.That(page.SelectedAdjustmentTarget!.Label, Does.Contain("Новое имя"));
+            }
+        }
+    }
+
+    [Test]
     public async Task Link_and_unlink_via_Users_page_merge_and_separate_rows_without_losing_counters()
     {
         var twAlice = new PlatformUserKey(StreamingPlatform.Twitch, "tw_alice");

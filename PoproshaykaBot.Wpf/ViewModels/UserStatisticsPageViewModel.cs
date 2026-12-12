@@ -217,14 +217,13 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
             _channelCatalog.Changed += OnChannelCatalogChanged;
         }
 
-        RefreshSliceOptions();
-
         if (_preload is null)
         {
             Reload();
         }
         else
         {
+            RefreshSliceOptions();
             _preload.ScheduleAfterLoad(CompleteDeferredHydration);
         }
     }
@@ -1112,7 +1111,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     private void Reload()
     {
-        RefreshSliceOptions();
+        var channels = RefreshSliceOptions();
 
         var activeSlice = SelectedSliceOption?.Slice ?? StatisticsSlice.All();
         var aggregates = _userStatistics.QuerySlice(activeSlice);
@@ -1128,8 +1127,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
         foreach (var aggregate in aggregates)
         {
-            var rank = _userRankService.GetRank(aggregate.Points);
-            var standing = UserRankStanding.Create(aggregate.Points, _userRankService.GetRankDisplay(aggregate.Points), rank, ranks);
+            var rank = UserRankService.GetRank(aggregate.Points, ranks);
+            var standing = UserRankStanding.Create(aggregate.Points, UserRankService.GetRankDisplay(rank), rank, ranks);
 
             var twitchAccount = aggregate.Accounts.FirstOrDefault(static a => a.Key.Platform == StreamingPlatform.Twitch);
             var avatar = twitchAccount is not null
@@ -1141,7 +1140,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
                 trackedTwitchUserIds.Add(twitchAccount.Key.UserId);
             }
 
-            _allRows.Add(new UserStatisticsRowViewModel(aggregate, standing, pointTerm, _channelCatalog)
+            _allRows.Add(new UserStatisticsRowViewModel(aggregate, standing, pointTerm, channels, legacySource: null)
             {
                 Avatar = avatar,
             });
@@ -1182,7 +1181,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         Reload();
     }
 
-    private void RefreshSliceOptions()
+    private ChannelsSettings? RefreshSliceOptions()
     {
         var previousId = SelectedSliceOption?.Id ?? UserStatisticsSliceOption.All.Id;
         var nextOptions = new List<UserStatisticsSliceOption>
@@ -1262,6 +1261,8 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         {
             _suppressFilterRebuild = wasSuppressed;
         }
+
+        return catalogSettings;
     }
 
     private void RebuildAdjustmentTargets(UserStatisticsRowViewModel? row)
