@@ -16,7 +16,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
     private readonly Lock _syncLock = new();
 
     private BroadcastHistoryDocument _state = new();
-    private long _recordsVersion;
+    private volatile BroadcastHistoryIndex _index;
     private HashSet<Guid> _persistedSourceIds = [];
     private List<StreamSessionRecord> _lastPersistedProjection = [];
 
@@ -43,6 +43,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         _projectionReadState = projectionRead.State;
 
         InitializeFromReads(sourceRead, projectionRead);
+        _index = BroadcastHistoryIndex.Build(_state.Broadcasts, 0);
 
         _logger?.LogDebug(
             "BroadcastHistoryStore инициализирован (broadcasts={SourceState}, projection={ProjectionState}, эфиров={Count}, запись источника={CanWriteSource}, запись проекции={CanWriteProjection})",
@@ -101,16 +102,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
 
     // Меняется при добавлении эфира или смене видимости, включая изменения только в памяти.
     // Повторная запись тех же данных и обслуживание проекции версию не меняют.
-    public long RecordsVersion
-    {
-        get
-        {
-            lock (_syncLock)
-            {
-                return _recordsVersion;
-            }
-        }
-    }
+    public long RecordsVersion => _index.Version;
 
     public bool HasPendingFlush
     {
@@ -167,51 +159,9 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         }
     }
 
-    public IReadOnlyDictionary<ChannelKey, string> GetChannelNames()
-    {
-        var names = new Dictionary<ChannelKey, string>();
-        lock (_syncLock)
-        {
-            foreach (var broadcast in _state.Broadcasts)
-            {
-                foreach (var platform in broadcast.Platforms)
-                {
-                    if (!Enum.IsDefined(platform.Platform) || string.IsNullOrWhiteSpace(platform.ChannelId))
-                    {
-                        continue;
-                    }
+    public IReadOnlyDictionary<ChannelKey, string> GetChannelNames() => _index.ChannelNames;
 
-                    var key = new ChannelKey(platform.Platform, platform.ChannelId.Trim());
-                    names.TryAdd(key, string.IsNullOrWhiteSpace(platform.Channel) ? key.ChannelId : platform.Channel.Trim());
-                }
-            }
-        }
-
-        return names;
-    }
-
-    public IReadOnlyList<BroadcastTimelineEntry> GetVisibleTimeline()
-    {
-        var timeline = new List<BroadcastTimelineEntry>();
-        lock (_syncLock)
-        {
-            foreach (var broadcast in _state.Broadcasts.Where(static b => !b.IsHidden).OrderBy(static b => b.StartedAt))
-            {
-                foreach (var platform in broadcast.Platforms)
-                {
-                    var end = platform.EndedAt > platform.StartedAt
-                        ? platform.EndedAt
-                        : broadcast.EndedAt > broadcast.StartedAt ? broadcast.EndedAt : platform.StartedAt;
-                    timeline.Add(new(
-                        broadcast.Id, platform.Platform, platform.Channel, platform.ChannelId, platform.StreamId,
-                        string.IsNullOrWhiteSpace(platform.Title) ? broadcast.Title : platform.Title,
-                        broadcast.StartedAt, platform.StartedAt, end));
-                }
-            }
-        }
-
-        return timeline;
-    }
+    public IReadOnlyList<BroadcastTimelineEntry> GetVisibleTimeline() => _index.VisibleTimeline;
 
     public virtual BroadcastHistoryDocument Load()
     {
@@ -321,9 +271,11 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             var stored = JsonStoreClone.DeepClone(record);
             stored.EnsureSegments();
             _state.Broadcasts.Add(stored);
-            _recordsVersion++;
             _sourceDirty = true;
             _projectionDirty = stored.TryProjectToTwitchSession(out _) || _projectionDirty;
+
+            var sourceSaved = _canWriteSource && TrySaveSourceAndProjectionLocked();
+            _index = BroadcastHistoryIndex.Build(_state.Broadcasts, _index.Version + 1);
 
             if (!_canWriteSource)
             {
@@ -334,8 +286,6 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
 
                 return false;
             }
-
-            var sourceSaved = TrySaveSourceAndProjectionLocked();
 
             if (sourceSaved)
             {
@@ -379,18 +329,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 _projectionDirty = true;
             }
 
-            if (!_canWriteSource)
-            {
-                _recordsVersion++;
-                _logger?.LogWarning(
-                    "BroadcastHistoryStore: нет права записи {FilePath}, скрытие эфира {BroadcastId} применено только в памяти",
-                    _broadcastsPath,
-                    id);
-
-                return true;
-            }
-
-            if (!TrySaveSourceLocked())
+            if (_canWriteSource && !TrySaveSourceLocked())
             {
                 broadcast.IsHidden = previous;
                 _sourceDirty = hadSourceDirty;
@@ -398,10 +337,21 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 return false;
             }
 
-            _recordsVersion++;
-            if (_projectionDirty && _canWriteProjection)
+            if (_canWriteSource && _projectionDirty && _canWriteProjection)
             {
                 TrySaveProjectionLocked();
+            }
+
+            _index = _index.WithUpdatedVisibility(_state.Broadcasts);
+
+            if (!_canWriteSource)
+            {
+                _logger?.LogWarning(
+                    "BroadcastHistoryStore: нет права записи {FilePath}, скрытие эфира {BroadcastId} применено только в памяти",
+                    _broadcastsPath,
+                    id);
+
+                return true;
             }
 
             _logger?.LogInformation(

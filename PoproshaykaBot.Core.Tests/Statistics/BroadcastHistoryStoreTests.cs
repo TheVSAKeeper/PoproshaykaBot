@@ -142,6 +142,32 @@ public sealed partial class BroadcastHistoryStoreTests
     }
 
     [Test]
+    public void Readers_KeepReadOnlySnapshotsUntilVisibilityChanges()
+    {
+        var record = CreateTwitchRecord("channel", 10);
+        record.Platforms[0].ChannelId = "42";
+        Assert.That(_store.TryAppend(record), Is.True);
+
+        var channels = _store.GetChannelNames();
+        var timeline = _store.GetVisibleTimeline();
+        Assert.That(_store.TrySetHidden(record.Id, true), Is.True);
+        var hidden = _store.GetVisibleTimeline();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(channels is IDictionary<ChannelKey, string> { IsReadOnly: false }, Is.False);
+            Assert.That(timeline is ICollection<BroadcastTimelineEntry> { IsReadOnly: false }, Is.False);
+            Assert.That(_store.GetChannelNames(), Is.SameAs(channels));
+            Assert.That(timeline.Single().BroadcastId, Is.EqualTo(record.Id));
+            Assert.That(hidden, Is.Empty);
+        }
+
+        Assert.That(_store.TrySetHidden(record.Id, false), Is.True);
+        Assert.That(hidden, Is.Empty);
+        Assert.That(_store.GetVisibleTimeline(), Is.EqualTo(timeline));
+    }
+
+    [Test]
     public void TryAppend_PersistsSourceAndProjectsOnlyTwitchToSessionsFile()
     {
         var twitch = CreateTwitchRecord("tw-chan", 10);
@@ -263,9 +289,11 @@ public sealed partial class BroadcastHistoryStoreTests
         var before = store.RecordsVersion;
         Assert.That(store.TryAppend(record), Is.False);
         Assert.That(store.RecordsVersion, Is.GreaterThan(before));
+        Assert.That(store.GetVisibleTimeline().Single().BroadcastId, Is.EqualTo(record.Id));
         var appended = store.RecordsVersion;
         Assert.That(store.TrySetHidden(record.Id, true), Is.True);
         Assert.That(store.RecordsVersion, Is.GreaterThan(appended));
+        Assert.That(store.GetVisibleTimeline(), Is.Empty);
         Assert.That(File.ReadAllText(_broadcastsPath), Is.EqualTo("{ это невалидный json"));
     }
 
@@ -321,6 +349,7 @@ public sealed partial class BroadcastHistoryStoreTests
         Assert.That(reloaded.TrySetHidden(record.Id, false), Is.False);
         Assert.That(reloaded.Load().Broadcasts.Single().IsHidden, Is.True);
         Assert.That(reloaded.RecordsVersion, Is.EqualTo(version));
+        Assert.That(reloaded.GetVisibleTimeline(), Is.Empty);
     }
 
     [Test]
