@@ -41,6 +41,43 @@ public sealed class UserStatisticsRepositoryTests
     }
 
     [Test]
+    public void QuerySlice_CountsViewersAcrossChannelsAndLegacyCountersAfterLinking()
+    {
+        var twitch = Key("same");
+        var youtube = Key("same", StreamingPlatform.YouTube);
+        var first = new ChannelKey(StreamingPlatform.Twitch, "first");
+        _repository.ReplaceCatalog(new()
+        {
+            Accounts = [new() { Platform = StreamingPlatform.Twitch, UserId = "orphan" }],
+        });
+        _repository.TrackMessage(first, twitch, "Alice");
+        _repository.TrackMessage(new(StreamingPlatform.Twitch, "second"), twitch, "Alice");
+        _repository.TrackMessage(twitch, "Alice");
+        _repository.TrackMessage(youtube, "AliceYT");
+        _repository.TrackMessage(Key("other"), "Bob");
+
+        var slice = StatisticsSlice.ForChannel(first);
+        var before = _repository.QuerySlice(slice, out var separate);
+        var author = new AccountLinkAuthor(AccountLinkAuthorKind.Streamer);
+        var status = _repository.LinkAccounts([twitch, youtube], AccountLinkOrigin.StreamerManual, author, false, out _);
+        Assert.That(status, Is.EqualTo(AccountLinkOperationStatus.Linked));
+        var after = _repository.QuerySlice(slice, out var linked);
+        var all = _repository.QuerySlice(StatisticsSlice.All(), out var total);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(separate, Is.EqualTo(3));
+            Assert.That(before.Single().Accounts.Single().LinkOrigin, Is.EqualTo(AccountLinkOrigin.None));
+            Assert.That(linked, Is.EqualTo(2));
+            Assert.That(total, Is.EqualTo(all.Count).And.EqualTo(linked));
+            Assert.That(after.Single().PrimaryKey, Is.EqualTo(twitch));
+            Assert.That(after.Single().Accounts.Select(account => account.Key), Is.EqualTo(new[] { twitch, youtube }));
+            Assert.That(after.Single().Accounts.Select(account => account.LinkAuthor), Is.All.EqualTo(author));
+            Assert.That(all.Single(viewer => viewer.IsLinked).MessageCount, Is.EqualTo(4UL));
+        }
+    }
+
+    [Test]
     public void TrackMessage_NewUser_RegistersAndIncrements()
     {
         _repository.TrackMessage(Key("u1"), "Alice");

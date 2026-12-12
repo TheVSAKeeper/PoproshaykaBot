@@ -1114,10 +1114,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         var channels = RefreshSliceOptions();
 
         var activeSlice = SelectedSliceOption?.Slice ?? StatisticsSlice.All();
-        var aggregates = _userStatistics.QuerySlice(activeSlice);
-        _allChannelsCount = activeSlice.Kind == StatisticsSliceKind.AllChannels
-            ? aggregates.Count
-            : _userStatistics.QuerySlice(StatisticsSlice.All()).Count;
+        var aggregates = _userStatistics.QuerySlice(activeSlice, out _allChannelsCount);
 
         _allRows.Clear();
 

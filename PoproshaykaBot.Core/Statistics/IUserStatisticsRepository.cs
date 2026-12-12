@@ -22,6 +22,8 @@ public interface IUserStatisticsRepository
 
     IReadOnlyList<ViewerAggregateStatistics> QuerySlice(StatisticsSlice slice);
 
+    IReadOnlyList<ViewerAggregateStatistics> QuerySlice(StatisticsSlice slice, out int allChannelsCount);
+
     IReadOnlyList<ViewerAggregateStatistics> GetTop(StatisticsSlice slice, int count, UserTopMode mode = UserTopMode.Points);
 
     ViewerAggregateStatistics? FindViewerById(StatisticsSlice slice, PlatformUserKey key);
