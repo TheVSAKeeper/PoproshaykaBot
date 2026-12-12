@@ -153,9 +153,22 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
             }
             else
             {
-                SectionScroll.ScrollToTop();
+                VisibleSectionScroll()?.ScrollToTop();
             }
         }, DispatcherPriority.Loaded);
+    }
+
+    private ScrollViewer? VisibleSectionScroll()
+    {
+        for (var index = 0; index < SectionsHost.Items.Count; index++)
+        {
+            if (SectionsHost.ItemContainerGenerator.ContainerFromIndex(index) is ContentPresenter { IsVisible: true } item)
+            {
+                return SectionsHost.ItemTemplate.FindName("SectionScroll", item) as ScrollViewer;
+            }
+        }
+
+        return null;
     }
 
     private void DetachSections()
@@ -181,7 +194,6 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         if (e.PropertyName == nameof(SettingsSectionList.Selected))
         {
             ClearBlocksCache();
-            SectionScroll.ScrollToVerticalOffset(0);
             ScheduleAutomationRefresh();
         }
     }
@@ -198,16 +210,16 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
             return;
         }
 
-        SectionScroll.UpdateLayout();
+        SectionsHost.UpdateLayout();
 
-        if (FindBlock($"{section.Key}/{child.Key}") is not { } element)
+        if (VisibleSectionScroll() is not { } scroll || FindBlock($"{section.Key}/{child.Key}") is not { } element)
         {
             return;
         }
 
-        var top = element.TransformToAncestor(SectionScroll).Transform(default).Y + SectionScroll.VerticalOffset;
+        var top = element.TransformToAncestor(scroll).Transform(default).Y + scroll.VerticalOffset;
 
-        SectionScroll.ScrollToVerticalOffset(Math.Max(0, top - BlockTopPadding));
+        scroll.ScrollToVerticalOffset(Math.Max(0, top - BlockTopPadding));
     }
 
     private FrameworkElement? FindBlock(string key)
@@ -234,20 +246,30 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
         if (_blocks.Count == 0 && selectedKey is not null)
         {
-            Collect(SectionScroll, _blocks);
+            Collect(SectionsHost, _blocks);
         }
 
         return _blocks;
     }
 
+    private void SectionScroll_OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
+    {
+        if (sender is ScrollViewer { IsVisible: true, VerticalOffset: > 0 } scroll)
+        {
+            scroll.ScrollToTop();
+        }
+    }
+
     private void SectionScroll_OnScrollChanged(object sender, ScrollChangedEventArgs e)
     {
-        if (_restoringScroll || !IsVisible || _sections is not { Selected: { Children.Count: > 0 } section })
+        if (_restoringScroll || sender is not ScrollViewer { IsVisible: true } scroll
+            || !ReferenceEquals(scroll, e.OriginalSource)
+            || _sections is not { Selected: { Children.Count: > 0 } section })
         {
             return;
         }
 
-        var offset = SectionScroll.VerticalOffset;
+        var offset = scroll.VerticalOffset;
         var prefix = $"{section.Key}/";
         var tops = new List<(string Key, double Top)>();
 
@@ -255,11 +277,11 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         {
             if (element.IsVisible && key.StartsWith(prefix, StringComparison.Ordinal))
             {
-                tops.Add((key[prefix.Length..], element.TransformToAncestor(SectionScroll).Transform(default).Y + offset));
+                tops.Add((key[prefix.Length..], element.TransformToAncestor(scroll).Transform(default).Y + offset));
             }
         }
 
-        var atBottom = SectionScroll.ScrollableHeight > 0 && offset >= SectionScroll.ScrollableHeight - 1;
+        var atBottom = scroll.ScrollableHeight > 0 && offset >= scroll.ScrollableHeight - 1;
         var visible = SettingsBlock.VisibleAt(tops, offset, atBottom);
 
         if (section.FindChild(visible) is { } child && !ReferenceEquals(_sections.SelectedChild, child))

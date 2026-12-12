@@ -33,6 +33,7 @@ using UpdateCandidate = KeepShell.Updates.UpdateCandidate;
 using System.IO;
 using System.Reflection;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Media;
@@ -190,8 +191,8 @@ public class SettingsBlocksTests
     [Test]
     public void Смена_DataContext_сбрасывает_кеш_блоков_и_подхватывает_новую_секцию()
     {
-        using var firstVm = CreateSingleContributorPageViewModel("alpha", "one", "Первый");
-        using var secondVm = CreateSingleContributorPageViewModel("beta", "two", "Второй");
+        using var firstVm = CreateStubPage(new StubMultiBlockContributor("alpha", "one", "Первый"));
+        using var secondVm = CreateStubPage(new StubMultiBlockContributor("beta", "two", "Второй"));
 
         var view = new SettingsPageView
         {
@@ -208,6 +209,101 @@ public class SettingsBlocksTests
 
         var updatedBlocks = (IReadOnlyList<(string Key, FrameworkElement Element)>)blocksMethod.Invoke(view, null)!;
         Assert.That(updatedBlocks.Select(block => block.Key), Is.EquivalentTo(["beta/two"]));
+    }
+
+    [Test]
+    public void Возврат_в_длинный_раздел_не_перемеряет_его_под_ширину_короткого()
+    {
+        var probe = new MeasureProbe();
+        using var pageVm = CreateStubPage(
+            new("long", "one", "Длинный", probe),
+            new("short", "two", "Короткий"));
+        pageVm.Sections.Selected = pageVm.Sections["long"];
+        var view = new SettingsPageView { DataContext = pageVm };
+        var window = CreateWindow(view);
+        window.Width = 970;
+        window.Height = 720;
+
+        try
+        {
+            window.Show();
+            view.UpdateLayout();
+            var width = probe.ActualWidth;
+            Assert.That(SectionScroll(view).ComputedVerticalScrollBarVisibility, Is.EqualTo(Visibility.Visible));
+            probe.Widths.Clear();
+
+            pageVm.Sections.Selected = pageVm.Sections["short"];
+            view.UpdateLayout();
+            Assert.That(SectionScroll(view).ComputedVerticalScrollBarVisibility, Is.EqualTo(Visibility.Collapsed));
+            pageVm.Sections.Selected = pageVm.Sections["long"];
+            view.UpdateLayout();
+
+            Assert.That(probe.IsVisible, Is.True);
+            Assert.That(probe.Widths, Is.Empty, "При неизменной ширине текст не должен переноситься заново");
+
+            window.Width = 940;
+            view.UpdateLayout();
+            Assert.That(probe.ActualWidth, Is.LessThan(width), "Изменение размера окна должно по-прежнему менять ширину");
+
+            pageVm.Sections.Selected = pageVm.Sections["short"];
+            view.UpdateLayout();
+            probe.Height = 30;
+            pageVm.Sections.Selected = pageVm.Sections["long"];
+            view.UpdateLayout();
+            Assert.That(SectionScroll(view).ComputedVerticalScrollBarVisibility, Is.EqualTo(Visibility.Collapsed),
+                "Содержимое скрытого раздела изменилось, полоса больше не нужна");
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Повторный_выбор_раздела_показывает_начало_или_запрошенный_подпункт(bool completeScroll)
+    {
+        using var pageVm = CreateFullPageViewModel();
+        var view = new SettingsPageView { DataContext = pageVm };
+        var window = CreateWindow(view);
+
+        try
+        {
+            window.Show();
+            var sections = pageVm.Sections;
+            var obs = sections["obs"];
+            var server = obs.FindChild("server")!;
+            sections.SelectChildCommand.Execute(server);
+            var scroll = SectionScroll(view);
+            if (completeScroll)
+            {
+                view.UpdateLayout();
+                Assert.That(scroll.VerticalOffset, Is.Positive);
+            }
+
+            sections.Selected = sections["basic"];
+            view.UpdateLayout();
+            Assert.That(SectionScroll(view).VerticalOffset, Is.Zero);
+            sections.Selected = obs;
+            view.UpdateLayout();
+            Assert.That(SectionScroll(view), Is.SameAs(scroll));
+            Assert.That(scroll.VerticalOffset, Is.Zero);
+            Assert.That(sections.SelectedChild, Is.SameAs(obs.Children[0]));
+
+            sections.Filter("нет такого раздела 1212");
+            view.UpdateLayout();
+            Assert.That(scroll.IsVisible, Is.False);
+            Assert.That(AutomationProperties.GetAutomationId(scroll), Is.Empty);
+            sections.Filter(string.Empty);
+            sections.SelectChildCommand.Execute(server);
+            view.UpdateLayout();
+            Assert.That(SectionScroll(view).VerticalOffset, Is.Positive);
+            Assert.That(sections.SelectedChild, Is.SameAs(server));
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     [Test]
@@ -274,7 +370,6 @@ public class SettingsBlocksTests
 
             var findBlock = typeof(SettingsPageView).GetMethod("FindBlock", BindingFlags.Instance | BindingFlags.NonPublic)!;
             var scrollToBlock = typeof(SettingsPageView).GetMethod("ScrollToBlock", BindingFlags.Instance | BindingFlags.NonPublic)!;
-            var sectionScroll = (ScrollViewer)view.FindName("SectionScroll")!;
 
             var targetSection = pageVm.Sections.Items.Last(s => s.Children.Count >= 2 && s.Key != pageVm.Sections.Selected?.Key);
             pageVm.Sections.Selected = targetSection;
@@ -282,6 +377,7 @@ public class SettingsBlocksTests
             scrollToBlock.Invoke(view, [lastChild]);
             view.UpdateLayout();
 
+            var sectionScroll = SectionScroll(view);
             var anchor = (FrameworkElement?)findBlock.Invoke(view, [$"{targetSection.Key}/{lastChild.Key}"]);
             Assert.Multiple(() =>
             {
@@ -311,7 +407,7 @@ public class SettingsBlocksTests
         {
             window.Show();
             view.UpdateLayout();
-            var scroll = (ScrollViewer)view.FindName("SectionScroll")!;
+            var scroll = SectionScroll(view);
             password.IsRevealed = true;
             if (changeSection)
             {
@@ -368,6 +464,19 @@ public class SettingsBlocksTests
         }
     }
 
+    private static ScrollViewer SectionScroll(SettingsPageView view)
+    {
+        var host = (ItemsControl)view.FindName("SectionsHost")!;
+        var scroll = host.Items.Cast<object>()
+            .Select(item => (ContentPresenter)host.ItemContainerGenerator.ContainerFromItem(item))
+            .Where(item => VisualTreeHelper.GetChildrenCount(item) > 0)
+            .Select(item => VisualTreeHelper.GetChild(item, 0))
+            .OfType<ScrollViewer>()
+            .Single(item => AutomationProperties.GetAutomationId(item) == "SettingsSectionScroll");
+        Assert.That(scroll.IsVisible, Is.True);
+        return scroll;
+    }
+
     private static Window CreateWindow(SettingsPageView view) => new()
     {
         Content = view,
@@ -408,15 +517,14 @@ public class SettingsBlocksTests
         view.UpdateLayout();
     }
 
-    private SettingsPageViewModel CreateSingleContributorPageViewModel(string sectionKey, string childKey, string title)
+    private SettingsPageViewModel CreateStubPage(params StubMultiBlockContributor[] contributors)
     {
-        var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, $"settings-{sectionKey}.json"));
+        var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, $"settings-{contributors[0].SectionKey}.json"));
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var kestrel = new KestrelHttpServer(null!, settingsManager, [], NullLogger<KestrelHttpServer>.Instance, NullLoggerFactory.Instance);
-        var contributor = new StubMultiBlockContributor(sectionKey, childKey, title);
 
         return new(
-            [contributor],
+            contributors,
             settingsManager,
             kestrel,
             bus,
@@ -603,7 +711,18 @@ public class SettingsBlocksTests
         }
     }
 
-    private sealed class StubMultiBlockContributor(string sectionKey, string childKey, string title) : ISettingsSectionContributor
+    private sealed class MeasureProbe : FrameworkElement
+    {
+        public List<double> Widths { get; } = [];
+
+        protected override Size MeasureOverride(Size availableSize)
+        {
+            Widths.Add(availableSize.Width);
+            return new(100, 1500);
+        }
+    }
+
+    private sealed class StubMultiBlockContributor(string sectionKey, string childKey, string title, object? content = null) : ISettingsSectionContributor
     {
         public int Order => 0;
 
@@ -616,7 +735,7 @@ public class SettingsBlocksTests
 
         public IReadOnlyList<SettingsSectionBlockDescriptor> GetBlocks()
         {
-            return [new($"{sectionKey}/{childKey}", title, null, new())];
+            return [new($"{sectionKey}/{childKey}", title, null, content ?? new object())];
         }
 
         public void Load(SettingsSessionState session) { }
