@@ -50,6 +50,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly ILogger<UserStatisticsPageViewModel>? _logger;
     private readonly Func<MultiplatformChatTileViewModel>? _createChatFeed;
     private readonly List<UserStatisticsRowViewModel> _allRows = [];
+    private UserStatisticsRowFactory? _rowFactory;
     private readonly ObservableCollection<UserStatisticsRowViewModel> _rows = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
@@ -1116,31 +1117,49 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         var activeSlice = SelectedSliceOption?.Slice ?? StatisticsSlice.All();
         var aggregates = _userStatistics.QuerySlice(activeSlice, out _allChannelsCount);
 
-        _allRows.Clear();
-
-        var pointTerm = _userRankService.PointTerm;
-        var ranks = _settingsManager.Current.Ranks.Ranks.ToArray();
-        var trackedTwitchUserIds = new List<string>();
-
-        foreach (var aggregate in aggregates)
+        var settings = _settingsManager.Current.Ranks;
+        if (_rowFactory is null || !_rowFactory.Matches(settings, channels))
         {
-            var rank = UserRankService.GetRank(aggregate.Points, ranks);
-            var standing = UserRankStanding.Create(aggregate.Points, UserRankService.GetRankDisplay(rank), rank, ranks);
+            _rowFactory = new(settings, channels);
+            _allRows.Clear();
+        }
 
+        // _allRows хранит порядок репозитория. Сортируется только копия для показа.
+        var now = DateTimeOffset.Now;
+        var trackedTwitchUserIds = new List<string>(aggregates.Count);
+        for (var index = 0; index < aggregates.Count; index++)
+        {
+            var aggregate = aggregates[index];
             var twitchAccount = aggregate.Accounts.FirstOrDefault(static a => a.Key.Platform == StreamingPlatform.Twitch);
-            var avatar = twitchAccount is not null
-                ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
-                : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
-
             if (twitchAccount is not null)
             {
                 trackedTwitchUserIds.Add(twitchAccount.Key.UserId);
             }
 
-            _allRows.Add(new UserStatisticsRowViewModel(aggregate, standing, pointTerm, channels, legacySource: null)
+            var previous = index < _allRows.Count ? _allRows[index] : null;
+            if (previous is not null && previous.Represents(aggregate))
             {
-                Avatar = avatar,
-            });
+                previous.RefreshActivity(now, ReferenceEquals(previous, SelectedRow));
+                continue;
+            }
+
+            var avatar = twitchAccount is not null
+                ? _avatars.For(twitchAccount.Key.UserId, twitchAccount.Name)
+                : new UserAvatarViewModel(string.Empty, aggregate.DisplayName);
+            var row = _rowFactory.Create(aggregate, avatar);
+            if (previous is null)
+            {
+                _allRows.Add(row);
+            }
+            else
+            {
+                _allRows[index] = row;
+            }
+        }
+
+        if (_allRows.Count > aggregates.Count)
+        {
+            _allRows.RemoveRange(aggregates.Count, _allRows.Count - aggregates.Count);
         }
 
         _avatars.Track(trackedTwitchUserIds);

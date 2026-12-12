@@ -18,7 +18,7 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
 
     private readonly PointTerm _pointTerm;
     private readonly ChannelsSettings? _channelCatalog;
-    private readonly DateTimeOffset _asOf = DateTimeOffset.Now;
+    private DateTimeOffset _asOf = DateTimeOffset.Now;
     private UserRankLadder? _rankLadder;
 
     [ObservableProperty]
@@ -156,10 +156,10 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
 
     public string FirstSeenDisplay => field ??= RelativeTime.FormatDate(FirstSeen);
     public string FirstSeenMoment => field ??= RelativeTime.FormatMoment(FirstSeen);
-    public string LastSeenDisplay => field ??= RelativeTime.DescribeMoment(LastSeen, _asOf);
+    public string LastSeenDisplay => RelativeTime.DescribeMoment(LastSeen, _asOf);
     public string LastSeenMoment => field ??= RelativeTime.FormatMoment(LastSeen);
-    public string DaysInChatDisplay => field ??= DaysInChat.ToString("N0", UiCulture.Russian);
-    public string DailyRateDisplay => field ??=
+    public string DaysInChatDisplay => DaysInChat.ToString("N0", UiCulture.Russian);
+    public string DailyRateDisplay =>
         ((double)Math.Min(MessageCount, (ulong)long.MaxValue) / DaysInChat).ToString("N1", UiCulture.Russian);
     public bool IsLinked => Aggregate.IsLinked;
     public bool HasChannelBreakdowns => Aggregate.ChannelBreakdowns.Count > 1 || IsLinked;
@@ -185,6 +185,32 @@ public sealed partial class UserStatisticsRowViewModel : ObservableObject
     public bool IsTopThree => Position is > 0 and <= 3;
 
     public bool MatchesAccount(PlatformUserKey key) => Aggregate.MatchesAccount(key);
+
+    internal bool Represents(ViewerAggregateStatistics data)
+    {
+        return Aggregate.IdentityKey == data.IdentityKey
+            && Key == data.PrimaryKey
+            && Name == data.DisplayName
+            && MessageCount == data.MessageCount
+            && BonusPoints == data.BonusPoints
+            && PenaltyPoints == data.PenaltyPoints
+            && Aggregate.FirstSeen == data.FirstSeen
+            && Aggregate.LastSeen == data.LastSeen
+            && Aggregate.LinkGroupId == data.LinkGroupId
+            && Aggregate.Accounts.SequenceEqual(data.Accounts)
+            && Aggregate.ChannelBreakdowns.SequenceEqual(data.ChannelBreakdowns);
+    }
+
+    internal void RefreshActivity(DateTimeOffset now, bool isSelected)
+    {
+        _asOf = now;
+        if (isSelected)
+        {
+            OnPropertyChanged(nameof(LastSeenDisplay));
+            OnPropertyChanged(nameof(DaysInChatDisplay));
+            OnPropertyChanged(nameof(DailyRateDisplay));
+        }
+    }
 
     public bool MatchesQuery(string query)
     {

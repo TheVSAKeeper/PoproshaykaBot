@@ -48,7 +48,7 @@ public sealed class UserStatisticsChannelSlicesTests
     [Test]
     public void Slice_selector_exposes_All_channels_groups_and_unattributed_buckets()
     {
-        var (repo, catalog, linking, page, _) = CreatePage(seedUnattributed: true);
+        var (_, catalog, _, page, _) = CreatePage(seedUnattributed: true);
         using (page)
         {
             var labels = page.SliceOptions.Select(static o => o.Label).ToList();
@@ -64,9 +64,11 @@ public sealed class UserStatisticsChannelSlicesTests
 
             page.SelectedSliceOption = page.SliceOptions.Single(o => o.Slice.Kind == StatisticsSliceKind.Channel && o.Slice.Channel == YouTubeMain);
             Assert.That(page.Users.Select(static u => u.MessageCount), Is.EqualTo(new[] { 6UL }));
+            Assert.That(page.VisibleCountText, Is.EqualTo("Показано 1 из 3"));
 
             page.SelectedSliceOption = page.SliceOptions.Single(o => o.Slice.Kind == StatisticsSliceKind.ChannelGroup);
             Assert.That(page.Users.Sum(static u => (long)u.MessageCount), Is.EqualTo(10L));
+            Assert.That(page.VisibleCountText, Is.EqualTo("Показано 2 из 3"));
 
             page.SelectedSliceOption = page.SliceOptions.Single(o => o.Slice.Kind == StatisticsSliceKind.UnattributedPlatform);
             Assert.That(page.Users, Has.Count.EqualTo(1));
@@ -80,6 +82,74 @@ public sealed class UserStatisticsChannelSlicesTests
             }));
 
             Assert.That(page.SliceOptions.Select(static o => o.Label), Does.Contain("Группа: Новые"));
+        }
+    }
+
+    [Test]
+    public void Refresh_replaces_only_the_changed_viewer_and_updates_the_selected_place()
+    {
+        var (repo, _, _, page, _) = CreatePage(seedUnattributed: true);
+        using (page)
+        {
+            var leader = page.Users[0];
+            var second = page.Users[1];
+            var legacy = page.Users[2];
+            page.SelectedRow = leader;
+            var updates = 0;
+            page.Users.CollectionChanged += (_, _) => updates++;
+
+            page.RefreshCommand.Execute(null);
+            Assert.That(updates, Is.Zero);
+
+            repo.TrackMessage(TwitchMain, second.Key, "Переименован");
+            page.RefreshCommand.Execute(null);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(updates, Is.EqualTo(1));
+                Assert.That(page.Users[1].Name, Is.EqualTo("Переименован"));
+                Assert.That(page.Users[1].MessageCount, Is.EqualTo(5UL));
+                Assert.That(page.Users[1].Avatar.Name, Is.EqualTo("Переименован"));
+                Assert.That(page.Users[2], Is.SameAs(legacy));
+            }
+
+            repo.IncrementBonusPoints(StatisticsCounterTarget.ForChannel(TwitchMain), second.Key, 10);
+            page.RefreshCommand.Execute(null);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(page.Users[0].Points, Is.EqualTo(15));
+                Assert.That(page.SelectedRow, Is.SameAs(leader));
+                Assert.That(page.SelectedPlaceText, Is.EqualTo("2-е место из 3"));
+                Assert.That(page.Users[1].Share, Is.EqualTo(6d / 15));
+                Assert.That(page.Users[2], Is.SameAs(legacy));
+            }
+        }
+    }
+
+    [Test]
+    public void Refresh_rebuilds_rows_for_changed_point_terms_and_rank_thresholds()
+    {
+        var manager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
+        var (_, _, _, page, _) = CreatePage(seedUnattributed: false, manager);
+        using (page)
+        {
+            var original = page.Users[0];
+            page.SelectedRow = original;
+            manager.UpdateCurrent(settings => settings.Ranks.PointTerm.Many = "монет");
+            page.RefreshCommand.Execute(null);
+            Assert.That(page.SelectedRow!.Summary, Does.Contain("6 монет"));
+            Assert.That(original.ChannelBreakdowns[0].PointsDisplay, Does.Not.Contain("монет"));
+
+            manager.UpdateCurrent(settings => settings.Ranks.Ranks = [new("♚", "ТЕСТ", 6)]);
+            page.RefreshCommand.Execute(null);
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(page.SelectedRow!.RankDisplay, Does.Contain("ТЕСТ"));
+                Assert.That(page.SelectedRow.ChannelBreakdowns[0].PointsDisplay, Does.Contain("6 монет"));
+                Assert.That(page.Users[1].Standing.Current, Is.EqualTo(UserRank.Unranked));
+            }
         }
     }
 
@@ -253,9 +323,9 @@ public sealed class UserStatisticsChannelSlicesTests
         ChannelCatalogStore Catalog,
         AccountLinkingService Linking,
         UserStatisticsPageViewModel Page,
-        LinkDialogStub Dialogs) CreatePage(bool seedUnattributed)
+        LinkDialogStub Dialogs) CreatePage(bool seedUnattributed, SettingsManager? settingsManager = null)
     {
-        var settingsManager = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
+        settingsManager ??= new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_root, "settings.json"));
         var catalog = new ChannelCatalogStore(null, Path.Combine(_root, "channels.json"));
         var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
