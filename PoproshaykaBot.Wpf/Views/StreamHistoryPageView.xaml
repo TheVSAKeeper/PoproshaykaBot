@@ -1856,6 +1856,7 @@
 
                     <ListBox x:Name="SessionsList"
                              Grid.Row="2"
+                             VirtualizingPanel.CacheLength="0"
                              AutomationProperties.Name="Список сессий стрима"
                              SelectionMode="Single"
                              ItemContainerStyle="{StaticResource SessionRow}"

@@ -42,6 +42,52 @@ public sealed class DonateStreamLiveFeedTests
 
     [Test]
     [Apartment(ApartmentState.STA)]
+    public void LiveArrivalKeepsSelectedDonationInViewAmongMessagesOfDifferentHeights()
+    {
+        TestResources.Ensure();
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var page = new DonationsPageViewModel(new DonateStreamArchive(root.FullName),
+                () => throw new AssertionException("Не запрашивали кабинет"), new ShellPreferences(new MemorySettings()),
+                new((_, _, _, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)));
+            var rows = page.Live.Rows;
+            for (var index = 0; index < 200; index++)
+            {
+                var message = string.Join(" ", Enumerable.Repeat($"Сообщение {index} для проверки прокрутки.", 1 + index % 6));
+                rows.Add(new($"entry-{index}", "23.09.2026 15:47", $"Имя {index}", message,
+                    index % 3 == 0 ? 1_000_000.55m + index : index * 2, index % 5 == 1));
+            }
+
+            var view = new DonationsPageView { DataContext = page };
+            using var host = VisualTestHost.Show(new Window { Content = view }, 970, 1050);
+            var list = (ListBox)view.FindName("History");
+            // Измерение соседей меняет ширину суммы и перенос текста по кругу.
+            Assert.That(VirtualizingPanel.GetCacheLength(list), Is.EqualTo(new VirtualizationCacheLength(0)));
+            var reading = rows[44];
+            list.SelectedItem = reading;
+            list.ScrollIntoView(rows[47]);
+            host.Settle();
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(reading), Is.Not.Null);
+
+            rows.Insert(0, new("new", "23.09.2026 15:48", "Новый участник", "Спасибо", 9m, false));
+            rows.RemoveAt(rows.Count - 1);
+            host.Settle();
+
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(reading);
+            Assert.That(row, Is.Not.Null);
+            Assert.That(row.DataContext, Is.SameAs(reading));
+            Assert.That(list.SelectedItem, Is.SameAs(reading));
+            Assert.That(row.TranslatePoint(new Point(), list).Y, Is.InRange(0, list.ActualHeight - row.ActualHeight));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
     public void SwitchingToHistoryDoesNotMixLiveRowsIntoTheArchive()
     {
         TestResources.Ensure();

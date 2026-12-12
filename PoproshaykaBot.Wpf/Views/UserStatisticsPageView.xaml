@@ -666,6 +666,7 @@
 
                     <ListBox x:Name="RatingList"
                              Grid.Row="3"
+                             VirtualizingPanel.CacheLength="0"
                              ItemsSource="{Binding Users}"
                              AutomationProperties.Name="Рейтинг участников"
                              SelectedItem="{Binding SelectedRow, Mode=TwoWay}"

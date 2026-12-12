@@ -115,10 +115,12 @@ public class StatisticsListsTests
         channels.SetCurrentValue(ComboBox.SelectedItemProperty, page.AdjustmentTargetOptions.Single(t => t.Target.AsChannelKey == chosen));
         var messages = page.SelectedRow!.MessageCount;
         page.AdjustmentText = delta.ToString(UiCulture.Russian);
-        list.ScrollIntoView(list.Items[40]);
+        var reading = list.Items[40];
+        list.ScrollIntoView(reading);
         host.Settle();
         var scroll = Descendants<ScrollViewer>(list).First();
         var offset = scroll.VerticalOffset;
+        var top = VisibleItemTop(list, reading);
         Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow), Is.Null);
         Assert.That(page.SelectedAdjustmentTarget?.Target.AsChannelKey, Is.EqualTo(chosen));
 
@@ -134,6 +136,7 @@ public class StatisticsListsTests
             Assert.That(channels.SelectedItem, Is.EqualTo(page.SelectedAdjustmentTarget));
             Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
             Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
+            Assert.That(VisibleItemTop(list, reading), Is.EqualTo(top).Within(Tolerance));
 
             await page.ApplyAdjustmentCommand.ExecuteAsync(null);
             var applied = statistics.FindViewerById(StatisticsSlice.ForChannel(chosen), user.Key)!;
@@ -171,10 +174,12 @@ public class StatisticsListsTests
         page.TrySelectAt(0);
         host.Settle();
         var id = page.SelectedRow!.Source.Id;
-        list.ScrollIntoView(list.Items[35]);
+        var reading = list.Items[35];
+        list.ScrollIntoView(reading);
         host.Settle();
         var scroll = Descendants<ScrollViewer>(list).First();
         var offset = scroll.VerticalOffset;
+        var top = VisibleItemTop(list, reading);
         Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow), Is.Null);
 
         Assert.That(store.TrySetHidden(id, true), Is.True);
@@ -187,6 +192,7 @@ public class StatisticsListsTests
             Assert.That(page.SelectedRow?.IsHidden, Is.True);
             Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
             Assert.That(scroll.VerticalOffset, Is.EqualTo(offset).Within(Tolerance));
+            Assert.That(VisibleItemTop(list, reading), Is.EqualTo(top).Within(Tolerance));
         }
 
         page.TrySelectAt(1);
@@ -466,6 +472,45 @@ public class StatisticsListsTests
         }
     }
 
+    [TestCase("RatingList", "RatingHeader")]
+    [TestCase("SessionsList", "SessionsHeader")]
+    public void Таблица_сохраняет_ширины_шапки_без_фоновой_раскладки_соседних_строк(string listName, string headerName)
+    {
+        var rating = listName == "RatingList";
+        using IDisposable page = rating
+            ? CreateUsersPage(80)
+            : CreateStreamsPage(Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        FrameworkElement view = rating ? new UserStatisticsPageView() : new StreamHistoryPageView();
+        view.DataContext = page;
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+
+        var list = (ListBox)view.FindName(listName)!;
+        var header = (Grid)view.FindName(headerName)!;
+        var target = list.Items.Count / 2;
+        list.ScrollIntoView(list.Items[target]);
+        host.Settle();
+
+        var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromIndex(target)!;
+        var grid = Descendants<Grid>(row).Single(grid => grid.ColumnDefinitions.Count == header.ColumnDefinitions.Count);
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(row.DataContext, Is.SameAs(list.Items[target]));
+            Assert.That(VirtualizingPanel.GetCacheLength(list), Is.EqualTo(new VirtualizationCacheLength(0)));
+            Assert.That(header.ColumnDefinitions.Any(column => column.SharedSizeGroup != null), Is.True);
+            for (var index = 0; index < header.ColumnDefinitions.Count; index++)
+            {
+                var column = header.ColumnDefinitions[index];
+                if (column.SharedSizeGroup != null)
+                {
+                    Assert.That(grid.ColumnDefinitions[index].SharedSizeGroup, Is.EqualTo(column.SharedSizeGroup));
+                    Assert.That(grid.ColumnDefinitions[index].ActualWidth, Is.EqualTo(column.ActualWidth).Within(Tolerance),
+                        column.SharedSizeGroup);
+                }
+            }
+        }
+    }
+
     [TestCase(nameof(UserStatisticsPageView))]
     [TestCase(nameof(StreamHistoryPageView))]
     public void Каждый_список_страницы_прокручивается_пикселями(string viewName)
@@ -531,6 +576,17 @@ public class StatisticsListsTests
         }
 
         return containers;
+    }
+
+    private static double VisibleItemTop(ListBox list, object item)
+    {
+        var viewport = Descendants<ScrollContentPresenter>(list).First();
+        var row = list.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem
+            ?? throw new AssertionException("Читаемая строка исчезла после обновления");
+        var top = row.TranslatePoint(new Point(), viewport).Y;
+        Assert.That(row.DataContext, Is.SameAs(item));
+        Assert.That(top, Is.LessThan(viewport.ActualHeight).And.GreaterThan(-row.ActualHeight));
+        return top;
     }
 
     private static IEnumerable<T> Descendants<T>(DependencyObject parent)

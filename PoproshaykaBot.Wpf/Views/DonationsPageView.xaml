@@ -117,6 +117,7 @@
                     </Grid>
                 </Border>
                 <ListBox x:Name="History" AutomationProperties.Name="Донаты"
+                         VirtualizingPanel.CacheLength="0"
                          BorderThickness="0" Padding="0" Background="Transparent" VirtualizingPanel.VirtualizationMode="Recycling"
                          ScrollViewer.CanContentScroll="True" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
                     <ListBox.Style>
