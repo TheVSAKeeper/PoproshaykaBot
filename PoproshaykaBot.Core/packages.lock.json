@@ -112,9 +112,9 @@
       },
       "KeepShell.Localization": {
         "type": "CentralTransitive",
-        "requested": "[0.1.523, )",
-        "resolved": "0.1.523",
-        "contentHash": "4x3n84MlGXFtdeijDej0Ps7a/lMCFMra3hDLol17S5N4MBGO7HoPt3thKBtZ0BmMGW7+7eWehGmSkvy7/QhvDQ=="
+        "requested": "[0.1.529, )",
+        "resolved": "0.1.529",
+        "contentHash": "5ccyUYIRJQnTjLwMb3E/qwPfmnkspxJzVL7xI6nfPoeZFzwA9lTQfIVl/GCw91CJKSEE3V6sqK4sQDVH0DziMQ=="
       }
     }
   }
