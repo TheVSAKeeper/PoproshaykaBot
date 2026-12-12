@@ -207,6 +207,45 @@ public sealed class TransferPointsDialogTests
         }
     }
 
+    [TestCase(0)]
+    [TestCase(1)]
+    [TestCase(2)]
+    public async Task Manual_selection_transfers_only_the_last_checked_viewer(int initialCount)
+    {
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        var alice = new PlatformUserKey(StreamingPlatform.Twitch, "alice");
+        var bob = new PlatformUserKey(StreamingPlatform.Twitch, "bob");
+        repo.TrackMessage(TwitchMain, alice, "Alice");
+        repo.TrackMessage(TwitchMain, bob, "Bob");
+        var dialogs = new StubDialogService { ConfirmWarningResult = false };
+        var dialog = new TransferPointsDialogViewModel(
+            repo,
+            new PointsTransferService(repo, bus),
+            null,
+            new PointTerm(),
+            dialogs,
+            PointsTransferSource.ForChannel(TwitchMain),
+            initialSelectedUserKeys: new[] { alice, bob }.Take(initialCount).ToArray());
+        dialog.SelectedTarget = new(TwitchAlt, "Второй Twitch");
+        dialog.IsScopeSelected = true;
+
+        dialog.PreviewUsers.Single(row => row.SourceUserKey == alice).IsSelected = false;
+        dialog.PreviewUsers.Single(row => row.SourceUserKey == bob).IsSelected = true;
+        Assert.That(dialog.TransferredCount, Is.EqualTo(1));
+        Assert.That(dialog.ExecuteTransferCommand.CanExecute(null), Is.True);
+        await dialog.ExecuteTransferCommand.ExecuteAsync(null);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dialog.ExecutionResult?.Result.TransferredCount, Is.EqualTo(1));
+            Assert.That(repo.QuerySlice(StatisticsSlice.ForChannel(TwitchMain)).Select(row => row.PrimaryKey),
+                Is.EqualTo(new[] { alice }));
+            Assert.That(repo.QuerySlice(StatisticsSlice.ForChannel(TwitchAlt)).Select(row => row.PrimaryKey),
+                Is.EqualTo(new[] { bob }));
+        }
+    }
+
     [Test]
     public async Task Dialog_implements_ICancelableDialog_and_locks_confirmed_user_set()
     {

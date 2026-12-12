@@ -510,7 +510,6 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
         var effectivePreview = updatedPreview ?? (SelectedScope == PointsTransferScope.Selected
             ? _pointsTransfer.Preview(new PointsTransferRequest(SelectedSource.Source, SelectedTarget.Channel, SelectedMode, _checkedUserKeys))
             : listPreview);
-        _preview = effectivePreview;
         IEnumerable<PointsTransferUserPreview> displayUsers = listPreview.Users;
         if (SelectedScope == PointsTransferScope.Selected)
         {
@@ -541,10 +540,16 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
 
         OnPropertyChanged(nameof(HasPreviewUsers));
 
+        ApplyPreview(effectivePreview, dataChanged: updatedPreview is not null);
+    }
+
+    private void ApplyPreview(PointsTransferPreview effectivePreview, bool dataChanged)
+    {
+        _preview = effectivePreview;
         TransferredCount = effectivePreview.TransferredCount;
         SkippedCount = effectivePreview.SkippedCount;
 
-        var notice = updatedPreview is null ? string.Empty
+        var notice = !dataChanged ? string.Empty
             : effectivePreview.TransferredCount > 0
                 ? "Данные изменились. Проверьте расчёт и нажмите «Перенести» ещё раз.\n"
                 : "Данные изменились. Сейчас переносить нечего.\n";
@@ -589,30 +594,13 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
             return;
         }
 
+        _preview = null;
         var effectivePreview = _pointsTransfer.Preview(new PointsTransferRequest(
             SelectedSource.Source,
             SelectedTarget.Channel,
             SelectedMode,
             _checkedUserKeys));
-
-        TransferredCount = effectivePreview.TransferredCount;
-        SkippedCount = effectivePreview.SkippedCount;
-
-        if (_checkedUserKeys.Count == 0)
-        {
-            PreviewSummaryText = "Отметьте хотя бы одного зрителя в списке.";
-            PreviewDetailsText = string.Empty;
-            return;
-        }
-
-        var summary = $"Перенесётся: {effectivePreview.TransferredCount} чел. · {FormatNumber(effectivePreview.TotalPoints)} {_pointTerm.ForCount(effectivePreview.TotalPoints)}";
-        if (effectivePreview.SkippedCount > 0)
-        {
-            summary += $" · пропущено: {effectivePreview.SkippedCount} чел.";
-        }
-
-        PreviewSummaryText = summary;
-        PreviewDetailsText = $"Сообщений: {FormatNumber(effectivePreview.TotalMessages)} · бонусов: +{FormatNumber(effectivePreview.TotalBonusPoints)} · штрафов: −{FormatNumber(effectivePreview.TotalPenaltyPoints)}";
+        ApplyPreview(effectivePreview, dataChanged: false);
     }
 
     private PointsTransferRequest? BuildRequest()
