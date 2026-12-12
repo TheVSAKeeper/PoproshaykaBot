@@ -121,6 +121,35 @@ public class DashboardPreviewGeometryTests
 
         Assert.That(section.Scale, Is.EqualTo(drawn).Within(0.01),
             "Подпись называет масштаб, в котором превью нарисовано, уже на первом проходе – галерея снимает именно его.");
+
+        section.Reference = wide ? DashboardPreviewReference.Window1024 : DashboardPreviewReference.Window1920;
+        host.UpdateLayout();
+
+        var resized = box.ActualWidth / ((FrameworkElement)box.Child).Width;
+
+        Assert.That(section.Scale, Is.EqualTo(resized).Within(0.01),
+            "После смены эталона масштаб должен учитывать ширину нового холста.");
+    }
+
+    [Test]
+    public void An_unloaded_preview_does_not_overwrite_the_scale_of_the_next_settings_page()
+    {
+        var section = new DashboardLayoutSectionViewModel(Tiles());
+        section.LoadSettings(WeightedLayout());
+        var view = new DashboardLayoutSectionView { DataContext = section };
+        var host = new Grid { Children = { view } };
+        host.Measure(new(900, 700));
+        host.Arrange(new(0, 0, 900, 700));
+        host.UpdateLayout();
+
+        var nextScale = section.Scale / 2;
+        host.Children.Remove(view);
+        view.RaiseEvent(new RoutedEventArgs(FrameworkElement.UnloadedEvent));
+        section.Scale = nextScale;
+        host.UpdateLayout();
+
+        Assert.That(section.Scale, Is.EqualTo(nextScale));
+        GC.KeepAlive(view);
     }
 
     [Test]

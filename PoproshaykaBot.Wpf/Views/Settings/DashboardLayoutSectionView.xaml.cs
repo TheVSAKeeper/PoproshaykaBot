@@ -44,7 +44,6 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
     private Border? _dropFill;
     private TextBlock? _shareHint;
     private double _scale = 1;
-    private double _builtWidth;
     private Size _canvas;
 
     public DashboardLayoutSectionView()
@@ -55,7 +54,7 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         Loaded += OnLoaded;
         Unloaded += OnUnloaded;
         PreviewArea.SizeChanged += OnPreviewAreaSizeChanged;
-        PreviewArea.LayoutUpdated += OnPreviewAreaLayoutUpdated;
+        PreviewBox.SizeChanged += OnPreviewSizeChanged;
 
         foreach (var slider in new[] { ColumnSlider, RowSlider })
         {
@@ -199,16 +198,9 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
         RebuildPreview();
     }
 
-    private void OnPreviewAreaLayoutUpdated(object? sender, EventArgs e)
+    private void OnPreviewSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (Math.Abs(PreviewArea.ActualWidth - _builtWidth) > 0.5)
-        {
-            RebuildPreview();
-
-            return;
-        }
-
-        if (_viewModel is null || PreviewBox.Child is not FrameworkElement { ActualWidth: > 0 } canvas)
+        if (_viewModel is null || PreviewBox.ActualWidth <= 0 || PreviewBox.Child is not FrameworkElement { ActualWidth: > 0 } canvas)
         {
             return;
         }
@@ -240,6 +232,8 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
             Height = _canvas.Height,
         };
 
+        // При смене эталона меняется размер холста, даже если Viewbox остался прежним.
+        canvas.SizeChanged += OnPreviewSizeChanged;
         canvas.Children.Add(BuildContent(_viewModel));
 
         PreviewBox.Child = canvas;
@@ -445,8 +439,7 @@ public partial class DashboardLayoutSectionView : UserControl, IView<DashboardLa
 
         PreviewBox.MaxHeight = ceiling;
 
-        _builtWidth = PreviewArea.ActualWidth;
-        _scale = Math.Min(_builtWidth / canvas.Width, ceiling / canvas.Height);
+        _scale = Math.Min(PreviewArea.ActualWidth / canvas.Width, ceiling / canvas.Height);
 
         RebuildMiniatures();
     }
