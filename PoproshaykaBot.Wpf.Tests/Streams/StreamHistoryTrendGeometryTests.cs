@@ -9,6 +9,7 @@ using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.Views;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
@@ -939,6 +940,20 @@ public class StreamHistoryTrendGeometryTests
             Assert.That(items[index].GetName(), Is.EqualTo(bar.Label), "Контейнер столбика звучит датой и значением, а не именем типа");
             Assert.That(button.GetName(), Is.Not.Empty.And.Not.EqualTo(bar.Label),
                 "Кнопка внутри называет действие и не повторяет имя контейнера");
+        }
+
+        page.MetricOptions[Array.IndexOf(StreamHistoryPageViewModel.TrendMetrics, StreamTrendMetric.Messages)].Command.Execute(null);
+        Arrange(view, Wide);
+        Pump(view);
+
+        var updated = page.Trend[index];
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(strip.ItemContainerGenerator.ContainerFromIndex(index), Is.SameAs(presenter));
+            Assert.That(updated.Label, Is.Not.EqualTo(bar.Label));
+            Assert.That(AutomationProperties.GetName(presenter), Is.EqualTo(updated.Label));
+            Assert.That(FindChild<Button>(presenter)!.CommandParameter, Is.SameAs(updated.Row));
         }
     }
 

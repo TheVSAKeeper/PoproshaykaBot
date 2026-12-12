@@ -624,6 +624,51 @@ public class StreamHistoryPageTests
         }
     }
 
+    [TestCase(StreamSortKey.StartedAt)]
+    [TestCase(StreamSortKey.Messages)]
+    public void Переключатель_убранных_меняет_только_строки_под_фильтром(StreamSortKey sort)
+    {
+        using var page = Create(new MemorySettings(),
+            Session(0, "One", messages: 400),
+            Session(1, "One", messages: 100, hidden: true),
+            Session(2, "Two", hidden: true),
+            Session(3, "One", messages: 200));
+        page.SortOptions[Array.IndexOf(StreamHistoryPageViewModel.SortKeys, sort)].Command.Execute(null);
+        page.TrySelectAt(0);
+        page.FilterByGameCommand.Execute(page.Segments[0]);
+        var selected = page.SelectedRow;
+        var rows = page.SortedSessions.ToList();
+        var changes = 0;
+        var summaries = 0;
+        page.SortedSessions.CollectionChanged += (_, _) => changes++;
+        page.Trend.CollectionChanged += (_, _) => summaries++;
+        page.TopCategories.CollectionChanged += (_, _) => summaries++;
+        page.Records.CollectionChanged += (_, _) => summaries++;
+
+        page.ShowHidden = true;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SelectedRow, Is.SameAs(selected));
+            Assert.That(page.SortedSessions.Select(row => row.MessageCount), Is.EqualTo(sort == StreamSortKey.Messages
+                ? new long[] { 400, 200, 100 } : new long[] { 200, 100, 400 }));
+            Assert.That(page.SortedSessions.Single(row => row.IsHidden).MessagesDelta, Is.EqualTo("−67 % к обычному"));
+            Assert.That(changes, Is.EqualTo(1));
+            Assert.That(summaries, Is.Zero);
+        }
+
+        page.TrySelectAt(1);
+        Assert.That(page.SelectedRow!.IsHidden, Is.True);
+        page.ShowHidden = false;
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.SortedSessions, Is.EqualTo(rows));
+            Assert.That(page.SelectedRow, Is.Null);
+            Assert.That(page.Trend.Any(bar => bar.IsSelected), Is.False);
+            Assert.That(changes, Is.EqualTo(2));
+            Assert.That(summaries, Is.Zero);
+        }
+    }
+
     [TestCase(false, 2)]
     [TestCase(true, 3)]
     public void Убранный_стрим_не_идёт_в_агрегаты_ни_в_одном_режиме(bool showHidden, int expectedRows)

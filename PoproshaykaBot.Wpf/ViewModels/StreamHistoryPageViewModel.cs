@@ -734,7 +734,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     partial void OnShowHiddenChanged(bool value)
     {
-        RebuildView();
+        RebuildView(onlyHiddenRowsChanged: true);
     }
 
     partial void OnIsTrendVisibleChanged(bool value)
@@ -1132,7 +1132,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         BuildTrend();
     }
 
-    private void RebuildView()
+    private void RebuildView(bool onlyHiddenRowsChanged = false)
     {
         var selectedId = SelectedRow?.Source.Id;
         var sessions = new List<StreamSessionRowViewModel>(_allSessions.Count);
@@ -1176,13 +1176,18 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         OnPropertyChanged(nameof(HasHiddenSessions));
         OnPropertyChanged(nameof(HiddenToggleCaption));
 
-        UpdateAverages();
-        UpdateRowDeltas();
+        // Показ убранных меняет только таблицу. В статистику эти эфиры не входят.
+        if (!onlyHiddenRowsChanged)
+        {
+            UpdateAverages();
+            UpdateInsights();
+            BuildTrend();
+        }
+
+        UpdateRowDeltas(onlyHiddenRowsChanged);
         UpdateSummary();
-        UpdateInsights();
-        BuildTrend();
         RefreshBoxArt();
-        RebuildSortedSessions();
+        RebuildSortedSessions(onlyHiddenRowsChanged);
 
         OnPropertyChanged(nameof(HasSessions));
         OnPropertyChanged(nameof(IsEverythingHidden));
@@ -1206,7 +1211,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         }
     }
 
-    private void RebuildSortedSessions()
+    private void RebuildSortedSessions(bool onlyHiddenRowsChanged = false)
     {
         var selected = SelectedRow;
 
@@ -1214,7 +1219,14 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
         try
         {
-            _sortedSessions.SyncTo(SortRows(_sessions).ToList());
+            if (onlyHiddenRowsChanged)
+            {
+                SyncHiddenRows();
+            }
+            else
+            {
+                _sortedSessions.SyncTo(SortRows(_sessions).ToList());
+            }
         }
         finally
         {
@@ -1228,6 +1240,33 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
         else if (SelectedRow is null)
         {
             OnSelectedRowChanged(null);
+        }
+    }
+
+    private void SyncHiddenRows()
+    {
+        if (ShowHidden)
+        {
+            var index = 0;
+            foreach (var row in SortRows(_sessions))
+            {
+                if (row.IsHidden)
+                {
+                    _sortedSessions.Insert(index, row);
+                }
+
+                index++;
+            }
+
+            return;
+        }
+
+        for (var index = _sortedSessions.Count - 1; index >= 0; index--)
+        {
+            if (_sortedSessions[index].IsHidden)
+            {
+                _sortedSessions.RemoveAt(index);
+            }
         }
     }
 
@@ -1256,10 +1295,15 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
             : rows.OrderBy(selector, comparer);
     }
 
-    private void UpdateRowDeltas()
+    private void UpdateRowDeltas(bool onlyHiddenRowsChanged)
     {
         foreach (var row in _sessions)
         {
+            if (onlyHiddenRowsChanged && !row.IsHidden)
+            {
+                continue;
+            }
+
             row.ApplyDeltas(
                 DescribeDelta(row.MessageCount, _averageMessages, _visibleSessions.Count),
                 DescribeDelta(row.ChatterCount, _averageChatters, _visibleSessions.Count),
@@ -1464,7 +1508,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private void UpdateInsights()
     {
-        var summary = StreamHistorySummary.Build(_visibleSessions.Select(row => row.Source).ToList());
+        var summary = StreamHistorySummary.Build(_visibleSessions);
 
         var leaderAirTime = summary.Categories.Count > 0 ? summary.Categories[0].AirTime : TimeSpan.Zero;
 
@@ -1472,7 +1516,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
             .Select((stat, index) => new StreamCategoryRowViewModel(stat, index + 1, leaderAirTime) { BoxArt = _boxArt.For(stat.Game) })
             .ToList());
 
-        Records.ReplaceAll(summary.Records
+        Records.SyncTo(summary.Records
             .Select(stat => new StreamRecordCardViewModel(stat, _visibleSessions.FirstOrDefault(row => row.Source.Id == stat.Session.Id)))
             .ToList());
 
@@ -1501,7 +1545,7 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
             bars.Add(bar);
         }
 
-        Trend.ReplaceAll(bars);
+        Trend.SyncTo(bars);
 
         TrendFirstDate = recent.Count > 0 ? RelativeTime.FormatDate(recent[0].StartedAt) : string.Empty;
         TrendLastDate = recent.Count > 0 ? RelativeTime.FormatDate(recent[^1].StartedAt) : string.Empty;
