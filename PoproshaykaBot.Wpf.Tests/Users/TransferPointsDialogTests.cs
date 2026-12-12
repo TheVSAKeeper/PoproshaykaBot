@@ -207,27 +207,67 @@ public sealed class TransferPointsDialogTests
         }
     }
 
+    [Test]
+    public void Manual_checks_keep_the_same_rows_until_the_preview_changes()
+    {
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var alice = new PlatformUserKey(StreamingPlatform.Twitch, "alice");
+        var bob = new PlatformUserKey(StreamingPlatform.Twitch, "bob");
+        repo.TrackMessage(TwitchMain, alice, "Alice");
+        repo.TrackMessage(TwitchMain, bob, "Bob");
+        var dialog = CreateManualDialog(repo);
+        var initial = dialog.PreviewUsers.ToArray();
+        var publishedCounts = new List<int>();
+        dialog.PreviewUsers.CollectionChanged += (_, _) => publishedCounts.Add(dialog.PreviewUsers.Count);
+
+        dialog.IsScopeSelected = true;
+        Assert.That(dialog.PreviewUsers.Any(row => row.IsSelected), Is.False);
+        dialog.SelectAllUsersCommand.Execute(null);
+        Assert.That(dialog.PreviewUsers.All(row => row.IsSelected), Is.True);
+        Assert.That(dialog.TransferredCount, Is.EqualTo(2));
+        dialog.ClearSelectedUsersCommand.Execute(null);
+        Assert.That(dialog.PreviewUsers.Any(row => row.IsSelected), Is.False);
+        Assert.That(dialog.ExecuteTransferCommand.CanExecute(null), Is.False);
+        Assert.That(dialog.PreviewUsers, Is.EqualTo(initial));
+        Assert.That(publishedCounts, Is.Empty);
+
+        dialog.IsModeAdjustmentsOnly = true;
+        Assert.That(publishedCounts, Is.EqualTo(new[] { 2 }));
+        Assert.That(dialog.PreviewUsers.Any(row => row.WillTransfer), Is.False);
+    }
+
+    [Test]
+    public void Checking_a_viewer_updates_the_displayed_counters_when_statistics_changed()
+    {
+        var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        var alice = new PlatformUserKey(StreamingPlatform.Twitch, "alice");
+        repo.TrackMessage(TwitchMain, alice, "Alice");
+        var dialog = CreateManualDialog(repo);
+        dialog.IsScopeSelected = true;
+        Assert.That(dialog.PreviewUsers.Single().CountersText, Does.StartWith("1 балл"));
+
+        repo.TrackMessage(TwitchMain, alice, "Alice");
+        dialog.PreviewUsers.Single().IsSelected = true;
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(dialog.PreviewUsers.Single().IsSelected, Is.True);
+            Assert.That(dialog.PreviewUsers.Single().CountersText, Does.StartWith("2 балла"));
+            Assert.That(dialog.PreviewDetailsText, Does.StartWith("Сообщений: 2"));
+        }
+    }
+
     [TestCase(0)]
     [TestCase(1)]
     [TestCase(2)]
     public async Task Manual_selection_transfers_only_the_last_checked_viewer(int initialCount)
     {
         var repo = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
-        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var alice = new PlatformUserKey(StreamingPlatform.Twitch, "alice");
         var bob = new PlatformUserKey(StreamingPlatform.Twitch, "bob");
         repo.TrackMessage(TwitchMain, alice, "Alice");
         repo.TrackMessage(TwitchMain, bob, "Bob");
-        var dialogs = new StubDialogService { ConfirmWarningResult = false };
-        var dialog = new TransferPointsDialogViewModel(
-            repo,
-            new PointsTransferService(repo, bus),
-            null,
-            new PointTerm(),
-            dialogs,
-            PointsTransferSource.ForChannel(TwitchMain),
-            initialSelectedUserKeys: new[] { alice, bob }.Take(initialCount).ToArray());
-        dialog.SelectedTarget = new(TwitchAlt, "Второй Twitch");
+        var dialog = CreateManualDialog(repo, new[] { alice, bob }.Take(initialCount).ToArray());
         dialog.IsScopeSelected = true;
 
         dialog.PreviewUsers.Single(row => row.SourceUserKey == alice).IsSelected = false;
@@ -474,6 +514,24 @@ public sealed class TransferPointsDialogTests
         await page.TransferUnattributedPointsCommand.ExecuteAsync(null);
 
         Assert.That(page.HasUnattributedPlatforms, Is.False);
+    }
+
+    private static TransferPointsDialogViewModel CreateManualDialog(
+        UserStatisticsRepository repo,
+        IReadOnlyCollection<PlatformUserKey>? selected = null)
+    {
+        var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
+        return new TransferPointsDialogViewModel(
+            repo,
+            new PointsTransferService(repo, bus),
+            null,
+            new PointTerm(),
+            new StubDialogService { ConfirmWarningResult = false },
+            PointsTransferSource.ForChannel(TwitchMain),
+            initialSelectedUserKeys: selected)
+        {
+            SelectedTarget = new(TwitchAlt, "Второй Twitch"),
+        };
     }
 
     private sealed class FakeChannelProvider : IChannelProvider

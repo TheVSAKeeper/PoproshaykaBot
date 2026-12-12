@@ -924,10 +924,9 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
     private async Task OpenTransferPointsDialogAsync(PointsTransferSource? initialSource)
     {
-        var filteredKeys = _rows
-            .SelectMany(static r => r.Aggregate.Accounts.Select(static a => a.Key))
-            .Distinct()
-            .ToList();
+        var filteredKeys = IsFilterActive
+            ? _rows.SelectMany(static row => row.Aggregate.Accounts.Select(static account => account.Key)).ToArray()
+            : null;
 
         var selectedKeys = SelectedRow?.Aggregate.Accounts
             .Select(static a => a.Key)

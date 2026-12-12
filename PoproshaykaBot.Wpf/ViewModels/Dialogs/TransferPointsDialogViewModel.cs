@@ -1,5 +1,6 @@
 ﻿using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using KeepShell.ViewModels;
 using Microsoft.Extensions.Logging;
 using PoproshaykaBot.Core.Platforms;
 using PoproshaykaBot.Core.Settings;
@@ -24,6 +25,7 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
     private readonly IReadOnlySet<PlatformUserKey> _filteredUserKeys;
     private readonly IReadOnlySet<PlatformUserKey> _initialSelectedUserKeys;
     private readonly HashSet<PlatformUserKey> _checkedUserKeys = [];
+    private readonly RangeObservableCollection<TransferUserRowViewModel> _previewUsers = [];
     private readonly bool _hasPageFilter;
     private PointsTransferPreview? _preview;
     private bool _suppressPreviewRebuild;
@@ -112,8 +114,10 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
         _initialSelectedUserKeys = initialSelectedUserKeys is null ? new HashSet<PlatformUserKey>() : [.. initialSelectedUserKeys];
         _hasPageFilter = hasPageFilter && _filteredUserKeys.Count > 0;
 
+        _suppressPreviewRebuild = true;
         BuildSourceOptions(initialSource);
         RebuildTargetOptions();
+        _suppressPreviewRebuild = false;
         InitializeCheckedKeysForSource();
         RebuildPreview();
     }
@@ -126,7 +130,7 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
 
     public ObservableCollection<TransferTargetOption> TargetOptions { get; } = [];
 
-    public ObservableCollection<TransferUserRowViewModel> PreviewUsers { get; } = [];
+    public ObservableCollection<TransferUserRowViewModel> PreviewUsers => _previewUsers;
 
     public PointsTransferExecutionResult? ExecutionResult { get; private set; }
 
@@ -258,18 +262,9 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
     [RelayCommand]
     private void SelectAllUsers()
     {
-        _suppressRowSelectionSync = true;
-        try
+        foreach (var row in PreviewUsers)
         {
-            foreach (var row in PreviewUsers)
-            {
-                row.IsSelected = true;
-                _checkedUserKeys.Add(row.SourceUserKey);
-            }
-        }
-        finally
-        {
-            _suppressRowSelectionSync = false;
+            _checkedUserKeys.Add(row.SourceUserKey);
         }
 
         RebuildPreview();
@@ -278,21 +273,7 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
     [RelayCommand]
     private void ClearSelectedUsers()
     {
-        _suppressRowSelectionSync = true;
-        try
-        {
-            foreach (var row in PreviewUsers)
-            {
-                row.IsSelected = false;
-            }
-
-            _checkedUserKeys.Clear();
-        }
-        finally
-        {
-            _suppressRowSelectionSync = false;
-        }
-
+        _checkedUserKeys.Clear();
         RebuildPreview();
     }
 
@@ -418,17 +399,9 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
 
         OnPropertyChanged(nameof(HasSources));
 
-        _suppressPreviewRebuild = true;
-        try
-        {
-            SelectedSource = initialSource is { IsValid: true } requested
-                ? SourceOptions.FirstOrDefault(o => o.Source == requested) ?? SourceOptions.FirstOrDefault()
-                : SourceOptions.FirstOrDefault();
-        }
-        finally
-        {
-            _suppressPreviewRebuild = false;
-        }
+        SelectedSource = initialSource is { IsValid: true } requested
+            ? SourceOptions.FirstOrDefault(o => o.Source == requested) ?? SourceOptions.FirstOrDefault()
+            : SourceOptions.FirstOrDefault();
     }
 
     private void RebuildTargetOptions()
@@ -480,10 +453,10 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
     private void RebuildPreview(PointsTransferPreview? updatedPreview = null)
     {
         _preview = null;
-        PreviewUsers.Clear();
 
         if (SelectedSource is null || SelectedTarget is null)
         {
+            PreviewUsers.Clear();
             TransferredCount = 0;
             SkippedCount = 0;
             PreviewSummaryText = HasSources
@@ -494,24 +467,25 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
             return;
         }
 
-        var listRequest = SelectedScope == PointsTransferScope.Selected
-            ? new PointsTransferRequest(SelectedSource.Source, SelectedTarget.Channel, SelectedMode, null)
-            : BuildRequest();
-
-        if (listRequest is null)
+        var listRequest = new PointsTransferRequest(
+            SelectedSource.Source,
+            SelectedTarget.Channel,
+            SelectedMode,
+            SelectedScope == PointsTransferScope.Filtered ? _filteredUserKeys : null);
+        var listPreview = updatedPreview is not null && !IsManualSelection
+            ? updatedPreview
+            : _pointsTransfer.Preview(listRequest);
+        var effectivePreview = updatedPreview ?? listPreview;
+        if (updatedPreview is null && IsManualSelection
+            && (_checkedUserKeys.Count != listPreview.Users.Count
+                || !listPreview.Users.All(user => _checkedUserKeys.Contains(user.SourceUserKey))))
         {
-            OnPropertyChanged(nameof(HasPreviewUsers));
-            return;
+            effectivePreview = _pointsTransfer.Preview(new PointsTransferRequest(
+                SelectedSource.Source, SelectedTarget.Channel, SelectedMode, _checkedUserKeys));
         }
 
-        var listPreview = SelectedScope == PointsTransferScope.Selected
-            ? _pointsTransfer.Preview(listRequest)
-            : updatedPreview ?? _pointsTransfer.Preview(listRequest);
-        var effectivePreview = updatedPreview ?? (SelectedScope == PointsTransferScope.Selected
-            ? _pointsTransfer.Preview(new PointsTransferRequest(SelectedSource.Source, SelectedTarget.Channel, SelectedMode, _checkedUserKeys))
-            : listPreview);
         IEnumerable<PointsTransferUserPreview> displayUsers = listPreview.Users;
-        if (SelectedScope == PointsTransferScope.Selected)
+        if (!ReferenceEquals(listPreview, effectivePreview) && effectivePreview.Users.Count > 0)
         {
             var selectedUsers = effectivePreview.Users.ToDictionary(static user => user.SourceUserKey);
             displayUsers = listPreview.Users
@@ -519,28 +493,41 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
                 .UnionBy(effectivePreview.Users, static user => user.SourceUserKey);
         }
 
+        UpdateRows(displayUsers, listPreview.Users.Count);
+        ApplyPreview(effectivePreview, dataChanged: updatedPreview is not null);
+    }
+
+    private void UpdateRows(IEnumerable<PointsTransferUserPreview> users, int count)
+    {
+        var rows = new List<TransferUserRowViewModel>(count);
         _suppressRowSelectionSync = true;
         try
         {
-            foreach (var user in displayUsers)
+            foreach (var user in users)
             {
-                var isChecked = SelectedScope != PointsTransferScope.Selected || _checkedUserKeys.Contains(user.SourceUserKey);
-                PreviewUsers.Add(new TransferUserRowViewModel(
-                    user,
-                    SelectedSource.Source.Platform,
-                    _pointTerm,
-                    isChecked,
-                    OnUserRowSelectionChanged));
+                var isChecked = !IsManualSelection || _checkedUserKeys.Contains(user.SourceUserKey);
+                if (rows.Count < PreviewUsers.Count && PreviewUsers[rows.Count].Preview == user)
+                {
+                    var existing = PreviewUsers[rows.Count];
+                    existing.IsSelected = isChecked;
+                    rows.Add(existing);
+                }
+                else
+                {
+                    rows.Add(new(user, user.SourceUserKey.Platform, _pointTerm, isChecked, OnUserRowSelectionChanged));
+                }
+            }
+
+            if (!rows.SequenceEqual(PreviewUsers))
+            {
+                _previewUsers.ReplaceAll(rows);
+                OnPropertyChanged(nameof(HasPreviewUsers));
             }
         }
         finally
         {
             _suppressRowSelectionSync = false;
         }
-
-        OnPropertyChanged(nameof(HasPreviewUsers));
-
-        ApplyPreview(effectivePreview, dataChanged: updatedPreview is not null);
     }
 
     private void ApplyPreview(PointsTransferPreview effectivePreview, bool dataChanged)
@@ -600,24 +587,34 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
             SelectedTarget.Channel,
             SelectedMode,
             _checkedUserKeys));
+        if (!CheckedRowsMatch(effectivePreview.Users))
+        {
+            RebuildPreview();
+            return;
+        }
+
         ApplyPreview(effectivePreview, dataChanged: false);
     }
 
-    private PointsTransferRequest? BuildRequest()
+    private bool CheckedRowsMatch(IReadOnlyList<PointsTransferUserPreview> users)
     {
-        if (SelectedSource is null || SelectedTarget is null)
+        var index = 0;
+        foreach (var row in PreviewUsers)
         {
-            return null;
+            if (!row.IsSelected)
+            {
+                continue;
+            }
+
+            if (index == users.Count || row.Preview != users[index])
+            {
+                return false;
+            }
+
+            index++;
         }
 
-        IReadOnlyCollection<PlatformUserKey>? filter = SelectedScope switch
-        {
-            PointsTransferScope.Filtered => _filteredUserKeys,
-            PointsTransferScope.Selected => _checkedUserKeys,
-            _ => null,
-        };
-
-        return new PointsTransferRequest(SelectedSource.Source, SelectedTarget.Channel, SelectedMode, filter);
+        return index == users.Count;
     }
 
     private string BuildConfirmationMessage(PointsTransferPreview preview)
@@ -650,6 +647,8 @@ public sealed record TransferTargetOption(ChannelKey Channel, string Label);
 public sealed partial class TransferUserRowViewModel : ObservableObject
 {
     private readonly Action<PlatformUserKey, bool> _onSelectionChanged;
+    private readonly PointTerm _pointTerm;
+    private string? _countersText;
 
     [ObservableProperty]
     private bool _isSelected;
@@ -661,6 +660,8 @@ public sealed partial class TransferUserRowViewModel : ObservableObject
         bool isSelected,
         Action<PlatformUserKey, bool> onSelectionChanged)
     {
+        Preview = preview;
+        _pointTerm = pointTerm;
         SourceUserKey = preview.SourceUserKey;
         SourcePlatform = sourcePlatform;
         _isSelected = isSelected;
@@ -670,7 +671,6 @@ public sealed partial class TransferUserRowViewModel : ObservableObject
             ? $"{preview.SourceUserName} → {targetName}"
             : preview.SourceUserName;
 
-        CountersText = $"{preview.Points.ToString("N0", UiCulture.Russian)} {pointTerm.ForCount(preview.Points)} · {preview.MessageCount.ToString("N0", UiCulture.Russian)} сообщ.";
         WillTransfer = preview.WillTransfer;
         IsWarning = preview.SkipReason is PointsTransferSkipReason.MissingTargetAccountLink or PointsTransferSkipReason.AmbiguousTargetAccountLink;
         StatusText = preview.SkipReason switch
@@ -684,13 +684,16 @@ public sealed partial class TransferUserRowViewModel : ObservableObject
         };
     }
 
+    internal PointsTransferUserPreview Preview { get; }
+
     public PlatformUserKey SourceUserKey { get; }
 
     public StreamingPlatform SourcePlatform { get; }
 
     public string DisplayName { get; }
 
-    public string CountersText { get; }
+    public string CountersText => _countersText ??=
+        $"{Preview.Points.ToString("N0", UiCulture.Russian)} {_pointTerm.ForCount(Preview.Points)} · {Preview.MessageCount.ToString("N0", UiCulture.Russian)} сообщ.";
 
     public bool WillTransfer { get; }
 
