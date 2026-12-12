@@ -195,9 +195,14 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
 
     private async Task SuspendBrowsersAsync()
     {
+        // IsVisibleChanged плитки приходит раньше, чем WebView2 скроет дочерний HWND.
+        // До этого TrySuspendAsync получает ERROR_INVALID_STATE. После прохода WPF
+        // ещё раз проверяем видимость на случай быстрого возврата к «Обзору».
+        await Dispatcher.Yield(DispatcherPriority.Loaded);
+
         foreach (var browser in new[] { WebView, PlatformWebView })
         {
-            if (!IsCurrentBrowser(browser) || IsVisible || browser.CoreWebView2 is not { } core)
+            if (!IsCurrentBrowser(browser) || IsVisible || browser.IsVisible || browser.CoreWebView2 is not { } core)
             {
                 continue;
             }
@@ -208,6 +213,13 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             }
 
             var state = StateFor(browser);
+            // У созданного в фоне контроллера до первой навигации нет страницы чата.
+            // Её открытие уже отложено до показа, а приостановка пустого HWND недоступна.
+            if (state.Navigation.Target is null || state.IsSuspended)
+            {
+                continue;
+            }
+
             await state.Lifetime.SuspendAsync(() => SuspendBrowserAsync(browser, core, state));
         }
     }
@@ -253,6 +265,18 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
         state.Lifetime.Release(browser.Dispose);
     }
 
+    private bool DeferOpenIfHidden(BrowserState state, bool reload)
+    {
+        if (IsVisible)
+        {
+            return false;
+        }
+
+        state.PendingOpen = true;
+        state.PendingReload |= reload;
+        return true;
+    }
+
     private async Task OpenChatAsync(WebView2 browser, bool reload = false)
     {
         if (!IsCurrentBrowser(browser) || App.IsGallery || _viewModel is not { } viewModel || PaneFor(browser) is not { } pane)
@@ -274,10 +298,8 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
             return;
         }
 
-        if (!IsVisible)
+        if (DeferOpenIfHidden(state, reload))
         {
-            state.PendingOpen = true;
-            state.PendingReload |= reload;
             return;
         }
 
@@ -326,15 +348,8 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                 return;
             }
 
-            if (!IsVisible)
+            if (DeferOpenIfHidden(state, reload))
             {
-                state.PendingOpen = true;
-                state.PendingReload |= reload;
-                if (!viewModel.IsLayoutEditing && !viewModel.IsModalDialogOpen)
-                {
-                    _ = SuspendBrowsersAsync();
-                }
-
                 return;
             }
 
@@ -369,6 +384,11 @@ public partial class ChatDisplayTileView : UserControl, IView<ChatDisplayTileVie
                     }
 
                     state.AppliedDarkTheme = isDarkTheme;
+                }
+
+                if (DeferOpenIfHidden(state, reload))
+                {
+                    return;
                 }
 
                 state.Navigation.Begin(uri);
