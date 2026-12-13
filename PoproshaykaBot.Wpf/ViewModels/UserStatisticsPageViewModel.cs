@@ -53,6 +53,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     private readonly UserStatisticsRows _sourceRows;
     private (UserStatisticsSortKey Key, bool Descending, string Filter)? _appliedOrder;
     private readonly RangeObservableCollection<UserStatisticsRowViewModel> _rows = [];
+    private readonly RangeObservableCollection<UserRankLadderStep> _rankSteps = [];
     private readonly ObservableCollection<UserStatisticsSliceOption> _sliceOptions = [];
     private readonly ObservableCollection<AdjustmentTargetOption> _adjustmentTargetOptions = [];
     private readonly List<IDisposable> _subscriptions = [];
@@ -69,12 +70,10 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
     [NotifyCanExecuteChangedFor(nameof(ApplyAdjustmentCommand))]
     [NotifyCanExecuteChangedFor(nameof(LinkAccountCommand))]
     [NotifyCanExecuteChangedFor(nameof(OpenChatHistoryCommand))]
-    [NotifyPropertyChangedFor(nameof(RankLadderSteps))]
     [NotifyPropertyChangedFor(nameof(RankLadderToggleText))]
     private UserStatisticsRowViewModel? _selectedRow;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(RankLadderSteps))]
     [NotifyPropertyChangedFor(nameof(RankLadderToggleText))]
     private bool _isRankLadderExpanded;
 
@@ -332,7 +331,7 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         ? UserStatisticsRanking.DescribePlace(row.Place, _sourceRows.Items.Count)
         : string.Empty;
 
-    public IReadOnlyList<UserRankLadderStep> RankLadderSteps => SelectedRow?.RankLadder?.Arrange(IsRankLadderExpanded) ?? [];
+    public IReadOnlyList<UserRankLadderStep> RankLadderSteps => _rankSteps;
 
     public string RankLadderToggleText => IsRankLadderExpanded
         ? "Свернуть"
@@ -485,7 +484,29 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
 
         if (!_synchronizingRows)
         {
+            RefreshRankSteps();
             RebuildAdjustmentTargets(value);
+        }
+    }
+
+    partial void OnIsRankLadderExpandedChanged(bool value) => RefreshRankSteps();
+
+    private void RefreshRankSteps()
+    {
+        var steps = SelectedRow?.RankLadder?.Arrange(IsRankLadderExpanded) ?? [];
+        if (_rankSteps.Count != steps.Count)
+        {
+            _rankSteps.ReplaceAll(steps);
+            return;
+        }
+
+        // Одно сообщение обычно меняет только прогресс текущей ступени.
+        for (var index = 0; index < steps.Count; index++)
+        {
+            if (_rankSteps[index] != steps[index])
+            {
+                _rankSteps[index] = steps[index];
+            }
         }
     }
 
@@ -601,6 +622,11 @@ public sealed partial class UserStatisticsPageViewModel : ObservableObject, IPag
         {
             _synchronizingRows = false;
             IsRefreshingRows = false;
+        }
+
+        if (!ReferenceEquals(selected, SelectedRow))
+        {
+            RefreshRankSteps();
         }
 
         if (refreshing || !ReferenceEquals(selected, SelectedRow))

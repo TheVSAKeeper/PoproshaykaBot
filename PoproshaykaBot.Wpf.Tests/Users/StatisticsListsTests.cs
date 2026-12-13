@@ -89,6 +89,33 @@ public class StatisticsListsTests
         Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
     }
 
+    [TestCase(false)]
+    [TestCase(true)]
+    public void Обновление_зрителя_сохраняет_неизменные_ступени_ранга(bool expanded)
+    {
+        var statistics = new UserStatisticsRepository(NullLogger<UserStatisticsRepository>.Instance);
+        using var page = CreateUsersPage(80, statistics);
+        var view = new UserStatisticsPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1024, 640);
+        Assert.That(page.TrySelect("12"), Is.True);
+        page.IsRankLadderExpanded = expanded;
+        host.Settle();
+        var ladder = (ItemsControl)view.FindName("RankLadder")!;
+        var container = ladder.ItemContainerGenerator.ContainerFromIndex(0);
+        Assert.That(container, Is.Not.Null);
+        var selected = page.SelectedRow!;
+
+        statistics.TrackMessage(new(StreamingPlatform.Twitch, "1001"), selected.Key, selected.Name);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+
+        Assert.That(page.SelectedRow!.MessageCount, Is.EqualTo(selected.MessageCount + 1));
+        Assert.That(ladder.Items.Cast<UserRankLadderStep>(), Is.EqualTo(page.SelectedRow.RankLadder!.Arrange(expanded)));
+        Assert.That(ladder.ItemContainerGenerator.ContainerFromIndex(0), Is.SameAs(container));
+        page.FilterText = "несуществующий";
+        Assert.That(ladder.Items, Is.Empty);
+    }
+
     [TestCase(15)]
     [TestCase(-15)]
     public async Task Обновление_зрителя_сохраняет_позицию_списка_и_канал_начисления(int delta)
