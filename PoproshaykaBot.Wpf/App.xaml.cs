@@ -911,7 +911,9 @@ public partial class App : Application
 
         try
         {
-            await mcpHost.StopAsync(timeout.Token);
+            // При close_app WPF может войти в OnExit до завершения OnClosing.
+            // Остановка сервера не должна ждать продолжения на занятом диспетчере.
+            await Task.Run(() => mcpHost.StopAsync(timeout.Token), timeout.Token);
         }
         catch (OperationCanceledException exception)
         {
