@@ -102,6 +102,30 @@ public sealed class VisualPagesSmokeTests
         AppScaledSizes.Register(application);
     }
 
+    [TestCase(typeof(DashboardView))]
+    [TestCase(typeof(MultistreamPageView))]
+    [TestCase(typeof(UserStatisticsPageView))]
+    [TestCase(typeof(StreamHistoryPageView))]
+    [TestCase(typeof(BotPageView))]
+    [TestCase(typeof(CommandsPageView))]
+    [TestCase(typeof(SettingsPageView))]
+    public void RetainedPage_отдаёт_элементы_автоматизации_только_при_показе(Type pageType)
+    {
+        var page = (UserControl)Activator.CreateInstance(pageType)!;
+        var presenter = new ContentPresenter { Content = page };
+        using var host = VisualTestHost.Show(CreateHostWindow(presenter), 970, 700);
+        var peer = UIElementAutomationPeer.CreatePeerForElement(page)!;
+        var children = peer.GetChildren();
+        Assert.That(children, Is.Not.Empty);
+
+        presenter.Visibility = Visibility.Collapsed;
+        Assert.That(peer.GetChildren(), Is.Null.Or.Empty);
+
+        presenter.Visibility = Visibility.Visible;
+        presenter.UpdateLayout();
+        Assert.That(peer.GetChildren(), Is.EqualTo(children));
+    }
+
     [TestCase(1.0)]
     [TestCase(1.6)]
     public void AppearanceSettingsView_отрисовывается_и_переключает_темы_при_любом_масштабе(double scale)

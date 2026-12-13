@@ -14,6 +14,8 @@ namespace PoproshaykaBot.Wpf.Views;
 
 public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPageViewModel>
 {
+    protected override AutomationPeer OnCreateAutomationPeer() => new RetainedPageAutomationPeer(this);
+
     public static readonly DependencyProperty SegmentColumnsProperty = DependencyProperty.Register(
         nameof(SegmentColumns),
         typeof(int),

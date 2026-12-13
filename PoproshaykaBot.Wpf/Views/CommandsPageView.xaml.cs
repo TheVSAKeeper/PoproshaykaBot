@@ -8,6 +8,8 @@ namespace PoproshaykaBot.Wpf.Views;
 
 public partial class CommandsPageView : IView<CommandsPageViewModel>
 {
+    protected override AutomationPeer OnCreateAutomationPeer() => new RetainedPageAutomationPeer(this);
+
     private CommandsPageViewModel? _viewModel;
 
     public CommandsPageView()

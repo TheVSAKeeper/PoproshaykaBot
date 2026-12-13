@@ -10,6 +10,8 @@ namespace PoproshaykaBot.Wpf.Views;
 
 public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
 {
+    protected override AutomationPeer OnCreateAutomationPeer() => new RetainedPageAutomationPeer(this);
+
     public static readonly DependencyProperty ShowsRankColumnProperty = DependencyProperty.Register(
         nameof(ShowsRankColumn),
         typeof(bool),

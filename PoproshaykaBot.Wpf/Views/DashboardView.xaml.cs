@@ -6,6 +6,7 @@ using PoproshaykaBot.Wpf.Infrastructure.Dashboard;
 using PoproshaykaBot.Wpf.ViewModels;
 using PoproshaykaBot.Wpf.ViewModels.Tiles;
 using System.Windows;
+using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Input;
 
@@ -13,6 +14,8 @@ namespace PoproshaykaBot.Wpf.Views;
 
 public partial class DashboardView : UserControl, IView<DashboardViewModel>
 {
+    protected override AutomationPeer OnCreateAutomationPeer() => new RetainedPageAutomationPeer(this);
+
     private const double DragThreshold = 6;
     private const double DropFillOpacity = 0.35;
     private const double ShareStep = 0.05;
