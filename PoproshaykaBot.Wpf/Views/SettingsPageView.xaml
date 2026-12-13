@@ -188,7 +188,8 @@
                      сначала без полосы прокрутки, затем с ней. Сохраняем разметку вместе с разделом. -->
                 <ItemsControl.ItemTemplate>
                     <DataTemplate>
-                        <ScrollViewer x:Name="SectionScroll"
+                        <settings:SettingsSectionScrollViewer x:Name="SectionScroll"
+                                      Style="{DynamicResource {x:Type ScrollViewer}}"
                                       AutomationProperties.Name="Разделы настроек"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
@@ -198,7 +199,7 @@
                             <ContentPresenter Content="{Binding}"
                                               ContentTemplateSelector="{StaticResource SectionTemplateSelector}"
                                               RequestBringIntoView="SuppressAutoScroll" />
-                        </ScrollViewer>
+                        </settings:SettingsSectionScrollViewer>
                         <DataTemplate.Triggers>
                             <Trigger SourceName="SectionScroll" Property="IsVisible" Value="True">
                                 <Setter TargetName="SectionScroll" Property="AutomationProperties.AutomationId" Value="SettingsSectionScroll" />

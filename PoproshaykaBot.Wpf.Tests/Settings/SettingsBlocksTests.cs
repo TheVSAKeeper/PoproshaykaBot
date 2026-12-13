@@ -457,6 +457,19 @@ public class SettingsBlocksTests
             view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
 
             Assert.That(peer.GetChildren(), Is.Not.Null.And.Not.Empty);
+            var scroll = SectionScroll(view);
+            var scrollPeer = UIElementAutomationPeer.CreatePeerForElement(scroll);
+            var fields = scrollPeer.GetChildren();
+            Assert.That(fields, Is.Not.Empty);
+
+            pageVm.Sections.Selected = pageVm.Sections["basic"];
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Assert.That(scrollPeer.GetChildren(), Is.Null.Or.Empty);
+
+            pageVm.Sections.Selected = pageVm.Sections[key];
+            view.Dispatcher.Invoke(() => { }, DispatcherPriority.ContextIdle);
+            Assert.That(SectionScroll(view), Is.SameAs(scroll));
+            Assert.That(scrollPeer.GetChildren(), Is.EqualTo(fields));
         }
         finally
         {
