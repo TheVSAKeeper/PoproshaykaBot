@@ -489,10 +489,14 @@ public sealed class MultistreamLayoutTests
         var host = HostWithMainWindowFont(view);
         Size viewport = new(1180, 620);
 
+        ArrangeWithResponsivePass(host, view, viewport);
+        var automationSection = (GroupBox)view.FindName("AutomationSection")!;
+        Assert.That(VisualTreeHelper.GetChildrenCount(automationSection), Is.Zero);
+
         harness.Page.OpenAutomationCommand.Execute(null);
         ArrangeWithResponsivePass(host, view, viewport);
 
-        var tabsList = (ListBox)view.FindName("AutomationTabsList")!;
+        var tabsList = (ListBox)automationSection.Template.FindName("AutomationTabsList", automationSection);
         var items = Descendants<ListBoxItem>(tabsList).ToList();
 
         Assert.Multiple(() =>
@@ -520,6 +524,14 @@ public sealed class MultistreamLayoutTests
             Assert.That(tabsList.SelectedValue, Is.EqualTo(MultistreamAutomationTab.Groups));
             Assert.That(items[2].IsSelected, Is.True);
         });
+
+        harness.Page.SelectPlatformCommand.Execute(harness.Page.Cards[0]);
+        ArrangeWithResponsivePass(host, view, viewport);
+        Assert.That(automationSection.Visibility, Is.EqualTo(Visibility.Collapsed));
+
+        harness.Page.OpenAutomationCommand.Execute(null);
+        ArrangeWithResponsivePass(host, view, viewport);
+        Assert.That(automationSection.Template.FindName("AutomationTabsList", automationSection), Is.SameAs(tabsList));
     }
 
     [Test]
