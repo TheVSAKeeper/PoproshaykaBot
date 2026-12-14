@@ -190,11 +190,12 @@
                     <DataTemplate>
                         <settings:SettingsSectionScrollViewer x:Name="SectionScroll"
                                       Style="{DynamicResource {x:Type ScrollViewer}}"
-                                      AutomationProperties.Name="Разделы настроек"
+                                      AutomationProperties.Name="{Binding Title, StringFormat='Настройки: {0}'}"
                                       VerticalScrollBarVisibility="Auto"
                                       HorizontalScrollBarVisibility="Disabled"
                                       Padding="0,0,12,0"
                                       IsVisibleChanged="SectionScroll_OnIsVisibleChanged"
+                                      GotKeyboardFocus="SectionScroll_OnGotKeyboardFocus"
                                       ScrollChanged="SectionScroll_OnScrollChanged">
                             <ContentPresenter Content="{Binding}"
                                               ContentTemplateSelector="{StaticResource SectionTemplateSelector}"

@@ -9,6 +9,7 @@ using System.Windows.Automation;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
 using System.Windows.Threading;
 
@@ -27,6 +28,7 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
     private string? _blocksSectionKey;
     private bool _automationRefreshPending;
     private bool _restoringScroll;
+    private DispatcherOperation? _revealKeyboardFocus;
 
     public SettingsPageView()
     {
@@ -96,6 +98,8 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
 
     private void ClearBlocksCache()
     {
+        _revealKeyboardFocus?.Abort();
+        _revealKeyboardFocus = null;
         _blocks.Clear();
         _blocksSectionKey = null;
     }
@@ -298,6 +302,49 @@ public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel
         {
             e.Handled = true;
         }
+    }
+
+    private void SectionScroll_OnGotKeyboardFocus(object sender, KeyboardFocusChangedEventArgs e)
+    {
+        _revealKeyboardFocus?.Abort();
+        _revealKeyboardFocus = null;
+        if (InputManager.Current.MostRecentInputDevice is MouseDevice
+            || sender is not ScrollViewer scroll || e.NewFocus is not FrameworkElement target)
+        {
+            return;
+        }
+
+        _revealKeyboardFocus = Dispatcher.InvokeAsync(() =>
+        {
+            _revealKeyboardFocus = null;
+            if (!ReferenceEquals(target, Keyboard.FocusedElement) || !scroll.IsVisible
+                || !target.IsVisible || !scroll.IsAncestorOf(target)
+                || scroll.Template.FindName("PART_ScrollContentPresenter", scroll) is not FrameworkElement viewport)
+            {
+                return;
+            }
+
+            var reveal = target;
+            for (var parent = VisualTreeHelper.GetParent(target); parent is not null && parent != viewport;
+                 parent = VisualTreeHelper.GetParent(parent))
+            {
+                if (parent is FrameworkElement row && parent is SettingRowPanel or NumericSettingField
+                    && row.ActualHeight <= viewport.ActualHeight)
+                {
+                    reveal = row;
+                    break;
+                }
+            }
+
+            var bounds = reveal.TransformToAncestor(viewport).TransformBounds(new Rect(reveal.RenderSize));
+            var delta = bounds.Height > viewport.ActualHeight || bounds.Top < 0
+                ? bounds.Top
+                : Math.Max(0, bounds.Bottom - viewport.ActualHeight);
+            if (Math.Abs(delta) > 0.5)
+            {
+                scroll.ScrollToVerticalOffset(scroll.VerticalOffset + delta);
+            }
+        }, DispatcherPriority.Loaded);
     }
 
     private void OnRailContainersStatusChanged(object? sender, EventArgs e)
