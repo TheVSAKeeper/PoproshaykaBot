@@ -331,7 +331,7 @@
                 <RowDefinition Height="Auto" />
             </Grid.RowDefinitions>
             <Grid.ColumnDefinitions>
-                <ColumnDefinition Width="*"
+                <ColumnDefinition x:Name="SearchColumn" Width="*"
                                   MinWidth="150"
                                   MaxWidth="420" />
                 <ColumnDefinition Width="Auto" />
@@ -339,7 +339,7 @@
                 <ColumnDefinition Width="Auto" />
             </Grid.ColumnDefinitions>
 
-            <Grid Grid.Row="0"
+            <Grid x:Name="SearchField" Grid.Row="0"
                   Grid.Column="0">
                 <TextBox x:Name="SearchBox"
                          Style="{StaticResource TextBox.IconField}"
@@ -347,7 +347,7 @@
                          Text="{Binding FilterText, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged, Delay=250}"
                          AutomationProperties.Name="Поиск участника по нику или идентификатору" />
 
-                <TextBlock Text="Ник или ID"
+                <TextBlock x:Name="SearchPlaceholder" Text="Ник или ID"
                            Margin="43,0,38,0"
                            VerticalAlignment="Center"
                            TextWrapping="NoWrap"
@@ -370,7 +370,7 @@
                 </Button>
             </Grid>
 
-            <ComboBox HorizontalAlignment="Left"
+            <ComboBox x:Name="SlicePicker" HorizontalAlignment="Left"
                       VerticalAlignment="Center"
                       MinWidth="156"
                       ItemsSource="{Binding SliceOptions}"
@@ -401,7 +401,7 @@
                 </ComboBox.Style>
             </ComboBox>
 
-            <StackPanel Orientation="Horizontal"
+            <StackPanel x:Name="FilterActions" Orientation="Horizontal"
                         HorizontalAlignment="Right">
                 <StackPanel.Style>
                     <Style TargetType="StackPanel">

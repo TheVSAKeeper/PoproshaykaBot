@@ -1,9 +1,11 @@
 ﻿using KeepShell.Bootstrap;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using System.ComponentModel;
 using System.Windows;
 using System.Windows.Automation.Peers;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -79,6 +81,7 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
         }
 
+        ApplySearchWidth();
         ApplyRankColumn();
         ApplyResponsiveLayout();
         ScrollToSelected();
@@ -116,9 +119,21 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
     {
         _ = Dispatcher.BeginInvoke(() =>
         {
+            ApplySearchWidth();
             ApplyRankColumn();
             ApplyResponsiveLayout();
         });
+    }
+
+    private void ApplySearchWidth()
+    {
+        var placeholder = SearchPlaceholder;
+        var typeface = new Typeface(placeholder.FontFamily, placeholder.FontStyle, placeholder.FontWeight, placeholder.FontStretch);
+        var dpi = VisualTreeHelper.GetDpi(placeholder).PixelsPerDip;
+        var text = new FormattedText(placeholder.Text, UiCulture.Russian, placeholder.FlowDirection, typeface,
+            placeholder.FontSize, Brushes.Black, dpi);
+        SearchColumn.MinWidth = Math.Max(150, Math.Ceiling(text.WidthIncludingTrailingWhitespace)
+            + placeholder.Margin.Left + placeholder.Margin.Right + 1);
     }
 
     private void OnSizeChanged(object sender, SizeChangedEventArgs e)
@@ -149,7 +164,11 @@ public partial class UserStatisticsPageView : IView<UserStatisticsPageViewModel>
 
         if (filterWidth > 0)
         {
-            IsCompactFilterBar = filterWidth < ToolbarWrapWidth * scale;
+            var minimumWidth = SearchColumn.MinWidth + SlicePicker.DesiredSize.Width + FilterActions.DesiredSize.Width;
+            var compact = filterWidth < Math.Max(ToolbarWrapWidth * scale, minimumWidth);
+            IsCompactFilterBar = compact;
+            SearchColumn.Width = compact ? GridLength.Auto : new(1, GridUnitType.Star);
+            Grid.SetColumnSpan(SearchField, compact ? FilterBar.ColumnDefinitions.Count : 1);
         }
 
         if (ActualHeight > 0)
