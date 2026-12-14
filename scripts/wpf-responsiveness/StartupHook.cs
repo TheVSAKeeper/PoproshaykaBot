@@ -27,7 +27,8 @@ public static class StartupHook
                 if (!Environment.GetCommandLineArgs().Contains("--ui-smoke"))
                     throw new InvalidOperationException("Для проверки требуется запуск с синтетическим профилем.");
                 var mode = RequiredEnvironment("POPROSHAYKA_RESPONSIVENESS_MODE");
-                var guard = new VisibleWindow(window, mode == "resize" ? 1519 : 970, mode == "resize" ? 900 : 1050);
+                var monitor = Environment.GetEnvironmentVariable("POPROSHAYKA_RESPONSIVENESS_MONITOR");
+                var guard = new VisibleWindow(window, mode == "resize" ? 1519 : 970, mode == "resize" ? 900 : 1050, monitor);
                 window.ContentRendered += OnRendered;
                 window.Closed += (_, _) => guard.Dispose();
 

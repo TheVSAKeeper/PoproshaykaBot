@@ -17,11 +17,12 @@ internal sealed class VisibleWindow : IDisposable
     private readonly nint _desktop;
     private readonly uint _presentFailure;
     private readonly RectI _workArea;
+    private readonly string _monitorName;
     private System.Threading.Timer? _timer;
     private string? _failure;
     private int _measuring;
 
-    public VisibleWindow(Window window, double maximumWidth, double height)
+    public VisibleWindow(Window window, double maximumWidth, double height, string? monitorName)
     {
         _desktop = GetThreadDesktop(GetCurrentThreadId());
         RequireInputDesktop();
@@ -32,30 +33,63 @@ internal sealed class VisibleWindow : IDisposable
         if (_presentFailure == 0)
             throw new InvalidOperationException("Не удалось подписаться на сбои показа кадров WPF.");
 
-        var monitor = MonitorFromPoint(default, DefaultToPrimaryMonitor);
-        var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
-        if (!GetMonitorInfo(monitor, ref info))
-            throw new InvalidOperationException("Не удалось определить рабочую область основного монитора.");
+        var (monitor, info) = FindMonitor(monitorName);
         _workArea = info.Work;
+        _monitorName = info.Device;
+        if (MonitorFromWindow(_handle, 0) != monitor)
+            PlaceAt(_workArea.Left, _workArea.Top);
+
         var dpi = GetDpiForWindow(_handle);
-        if (dpi == 0)
-            throw new InvalidOperationException("Не удалось определить масштаб окна.");
+        if (dpi == 0 || MonitorFromWindow(_handle, 0) != monitor)
+            throw new InvalidOperationException($"Не удалось определить масштаб окна на мониторе {_monitorName}.");
         int widthPixels = (int)Math.Ceiling(maximumWidth * dpi / 96.0);
         int heightPixels = (int)Math.Ceiling(height * dpi / 96.0);
         if (widthPixels > _workArea.Width || heightPixels > _workArea.Height)
-            throw new InvalidOperationException($"На основном мониторе не хватает места для окна {maximumWidth}×{height} DIP. Освободите рабочую область или уменьшите масштаб Windows.");
+            throw new InvalidOperationException($"На мониторе {_monitorName} не хватает места для окна {maximumWidth}×{height} DIP. Освободите рабочую область или уменьшите масштаб Windows.");
 
-        if (!SetWindowPos(_handle, 0,
-            _workArea.Left + (_workArea.Width - widthPixels) / 2,
-            _workArea.Top + (_workArea.Height - heightPixels) / 2, 0, 0, KeepSize | DoNotActivate))
-            throw new InvalidOperationException("Не удалось вывести окно измерения на основной монитор.");
+        PlaceAt(_workArea.Left + (_workArea.Width - widthPixels) / 2,
+            _workArea.Top + (_workArea.Height - heightPixels) / 2);
         _source.AddHook(OnWindowMessage);
         ComponentDispatcher.ThreadFilterMessage += OnThreadMessage;
         window.Activate();
     }
 
-    public object WorkArea => new { WidthPx = _workArea.Width, HeightPx = _workArea.Height };
+    public object WorkArea => new
+    {
+        Device = _monitorName, LeftPx = _workArea.Left, TopPx = _workArea.Top,
+        WidthPx = _workArea.Width, HeightPx = _workArea.Height,
+    };
     public RenderMode? RenderMode => _source.CompositionTarget?.RenderMode;
+
+    private void PlaceAt(int left, int top)
+    {
+        if (!SetWindowPos(_handle, 0, left, top, 0, 0, KeepSize | DoNotActivate))
+            throw new InvalidOperationException($"Не удалось вывести окно измерения на монитор {_monitorName}.");
+    }
+
+    private static (nint Handle, MonitorInfo Info) FindMonitor(string? name)
+    {
+        if (string.IsNullOrEmpty(name))
+        {
+            var primary = MonitorFromPoint(default, DefaultToPrimaryMonitor);
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (!GetMonitorInfo(primary, ref info))
+                throw new InvalidOperationException("Не удалось определить рабочую область основного монитора.");
+            return (primary, info);
+        }
+
+        (nint Handle, MonitorInfo Info) selected = default;
+        var enumerated = EnumDisplayMonitors(0, 0, (monitor, _, _, _) =>
+        {
+            var info = new MonitorInfo { Size = Marshal.SizeOf<MonitorInfo>() };
+            if (GetMonitorInfo(monitor, ref info) && string.Equals(info.Device, name, StringComparison.OrdinalIgnoreCase))
+                selected = (monitor, info);
+            return true;
+        }, 0);
+        if (!enumerated || selected.Handle == 0)
+            throw new InvalidOperationException($"Windows не предоставила монитор {name}. Проверьте номер подключённого дисплея.");
+        return selected;
+    }
 
     public void Start()
     {
@@ -163,8 +197,18 @@ internal sealed class VisibleWindow : IDisposable
     [StructLayout(LayoutKind.Sequential)]
     private struct PointI { public int X, Y; }
 
-    [StructLayout(LayoutKind.Sequential)]
-    private struct MonitorInfo { public int Size; public RectI Monitor, Work; public uint Flags; }
+    [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
+    private struct MonitorInfo
+    {
+        public int Size;
+        public RectI Monitor, Work;
+        public uint Flags;
+        [MarshalAs(UnmanagedType.ByValTStr, SizeConst = 32)]
+        public string Device;
+    }
+
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private delegate bool MonitorCallback(nint monitor, nint context, nint bounds, nint data);
 
     [DllImport("kernel32.dll")]
     private static extern uint GetCurrentThreadId();
@@ -181,6 +225,13 @@ internal sealed class VisibleWindow : IDisposable
 
     [DllImport("user32.dll")]
     private static extern nint MonitorFromPoint(PointI point, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern nint MonitorFromWindow(nint handle, uint flags);
+
+    [DllImport("user32.dll")]
+    [return: MarshalAs(UnmanagedType.Bool)]
+    private static extern bool EnumDisplayMonitors(nint context, nint clip, MonitorCallback callback, nint data);
 
     [DllImport("user32.dll", EntryPoint = "GetMonitorInfoW")]
     [return: MarshalAs(UnmanagedType.Bool)]

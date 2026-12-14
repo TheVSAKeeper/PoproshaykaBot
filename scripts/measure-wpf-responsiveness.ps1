@@ -6,11 +6,15 @@
     Запускает видимые окна с синтетическими профилями и автоматической навигацией.
     Оставьте их полностью видимыми до завершения прогона. Окно другого приложения,
     сворачивание или недоступный показ кадра прерывают серию.
+.PARAMETER Monitor
+    Номер дисплея Windows (DISPLAY1, DISPLAY2 и т. д.). По умолчанию используется основной монитор.
 .EXAMPLE
     pwsh -NoProfile -File .\scripts\measure-wpf-responsiveness.ps1
+.EXAMPLE
+    pwsh -NoProfile -File .\scripts\measure-wpf-responsiveness.ps1 -Monitor 3
 #>
 [CmdletBinding()]
-param()
+param([ValidateRange(1, [int]::MaxValue)][Nullable[int]]$Monitor)
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
@@ -99,6 +103,7 @@ last_page = "overview"
         $start.Environment['POPROSHAYKA_RESPONSIVENESS_TESTING'] = $testing
         $start.Environment['POPROSHAYKA_RESPONSIVENESS_MODE'] = $Mode
         $start.Environment['POPROSHAYKA_RESPONSIVENESS_ROUTE'] = $Route
+        $start.Environment['POPROSHAYKA_RESPONSIVENESS_MONITOR'] = if ($null -ne $Monitor) { "\\.\DISPLAY$Monitor" } else { '' }
         $stdout = [IO.File]::Create((Join-Path $folder 'app-stdout.log'))
         try {
             $stderr = [IO.File]::Create((Join-Path $folder 'app-stderr.log'))
