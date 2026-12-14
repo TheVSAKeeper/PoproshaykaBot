@@ -17,8 +17,6 @@ namespace PoproshaykaBot.Wpf.Views;
 
 public partial class SettingsPageView : UserControl, IView<SettingsPageViewModel>
 {
-    protected override AutomationPeer OnCreateAutomationPeer() => new RetainedPageAutomationPeer(this);
-
     private const double BlockTopPadding = 12;
 
     private readonly List<(string Key, FrameworkElement Element)> _blocks = [];
