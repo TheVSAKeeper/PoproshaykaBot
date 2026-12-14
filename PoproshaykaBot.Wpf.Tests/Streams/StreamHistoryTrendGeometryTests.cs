@@ -1009,6 +1009,11 @@ public class StreamHistoryTrendGeometryTests
     [TestCase(1002, 4530)]
     public void Таблица_на_крупном_шрифте_показывает_целое_число_и_сохраняет_режим(int width, int peak)
     {
+        if (ThemeManager.FindTokenDictionary() is null)
+        {
+            ThemeManager.Register(ThemeManager.DefaultLight);
+        }
+
         FontScaleManager.Apply(1.6);
         try
         {

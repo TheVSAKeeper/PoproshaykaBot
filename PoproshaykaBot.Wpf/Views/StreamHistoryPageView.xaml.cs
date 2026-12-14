@@ -783,7 +783,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         var tableOverhead = MeasureTableOverheadHeight(cards);
         var desiredTableHeight = cards
             ? Math.Ceiling(tableOverhead + (CardCompactHeight * scale) + 6)
-            : Math.Ceiling(tableOverhead + ((hasSelection ? 2 : CompactVisibleRows) * MeasureSessionRowHeight()));
+            : Math.Ceiling(tableOverhead + (CompactVisibleRows * MeasureSessionRowHeight()));
         var targetListMin = Math.Max(CompactListRowMinHeight, desiredTableHeight);
 
         var detailTarget = hasSelection ? CompactDetailRowMinHeight * scale : CompactDetailEmptyMinHeight;
