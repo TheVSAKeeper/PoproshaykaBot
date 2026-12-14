@@ -22,12 +22,12 @@
       },
       "KeepShell": {
         "type": "Direct",
-        "requested": "[0.1.550, )",
-        "resolved": "0.1.550",
-        "contentHash": "2V7zcfTHlJJAmveX8SVmL956WjXf2l8g580WIXvAPA2aIhVz6Hm1TnVonNntpc6c6ViBDO/iE781V8AhzAZWBQ==",
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "zQD5kYIk/tk8KAB6bHP3EvOgVxZIdXmiBQspkPS5+3xHTpB5pblYthiZnZzDHCX0ccrqk7HKcQILvZAWnXdzxg==",
         "dependencies": {
           "CommunityToolkit.Mvvm": "8.4.2",
-          "KeepShell.Localization": "0.1.550",
+          "KeepShell.Localization": "0.1.590",
           "MahApps.Metro.IconPacks.Lucide": "6.2.1",
           "Serilog": "4.4.0",
           "Serilog.Extensions.Logging": "10.0.0",
@@ -38,38 +38,38 @@
       },
       "KeepShell.Automation": {
         "type": "Direct",
-        "requested": "[0.1.523, )",
-        "resolved": "0.1.523",
-        "contentHash": "LMGNIxMTCecQhobhvKqk/hJwCRwv/8q0ccEjsL1Fr1dCupFcyaJO82rgus/s0p5m+gy3Zec4DuwXtJraU/Xq7A==",
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "lc/kf59kU0mF9LK0GFb3uQ9bA4AuKoUDf8w5idvq14MQQKsWO8eVLyitXSvW16t+D4g68rv+AD49q8nWQ24gEw==",
         "dependencies": {
-          "KeepShell": "0.1.523"
+          "KeepShell": "0.1.590"
         }
       },
       "KeepShell.Localization": {
         "type": "Direct",
-        "requested": "[0.1.550, )",
-        "resolved": "0.1.550",
-        "contentHash": "CK5mLYLhyJ9DfFGRNYICKVYrm5yen4mAGhaopOhMC93km1XPgm3VO/hG5iycguH19cPijv6XaDhtzCOm1ZV4UA=="
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "xGvaZgcVL4rP0prcfQ/LQI9Wo596BAvXg48XErR5GOrncyzbYDBbs/PLqyXuRN3fZ3BOZ3gxsYwhO+8W+LAD6Q=="
       },
       "KeepShell.Mcp": {
         "type": "Direct",
-        "requested": "[0.1.523, )",
-        "resolved": "0.1.523",
-        "contentHash": "xHcqg7+ZgXMW9uzOgmnJZo3tkg4L1X4MeRBWZFkaHlQHgwD2ntwSLaoYySJzDZv15jY+HBL0Fekrc6fWOVP8Gg==",
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "JZGTGH8aoRLSUoGzlbZlan5paqeQtbVopVHcjUVU2H2RrSehxss71F7ygthuOX+P+nHkgq3+tUSQPeais9UY6g==",
         "dependencies": {
-          "KeepShell": "0.1.523",
+          "KeepShell": "0.1.590",
           "ModelContextProtocol.AspNetCore": "2.4.0"
         }
       },
       "KeepShell.Updates.Wpf": {
         "type": "Direct",
-        "requested": "[0.1.523, )",
-        "resolved": "0.1.523",
-        "contentHash": "ArmW1bfxOnOYgca3934ci8JCqP6T93094CN+3M4jb24zzX48KoohGcoH8VxudI8q0zBVNBvOMosV2qhcu88IoA==",
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "p/JtabpnRPKO2QCUb00i3n0fACnq9VPtWJU2PiWOT7xKnt9hd263++hNhZ/lPXfYuDaHJg2bPcUPixdcz7avWQ==",
         "dependencies": {
           "CommunityToolkit.Mvvm": "8.4.2",
-          "KeepShell": "0.1.523",
-          "KeepShell.Updates": "0.1.523"
+          "KeepShell": "0.1.590",
+          "KeepShell.Updates": "0.1.590"
         }
       },
       "MahApps.Metro.IconPacks.Lucide": {
@@ -204,7 +204,7 @@
         "dependencies": {
           "Google.Protobuf": "[3.36.2, )",
           "Grpc.Net.Client": "[2.85.0, )",
-          "KeepShell.Updates": "[0.1.523, )",
+          "KeepShell.Updates": "[0.1.590, )",
           "Serilog": "[4.4.0, )",
           "Serilog.Extensions.Logging": "[10.0.0, )"
         }
@@ -226,11 +226,11 @@
       },
       "KeepShell.Updates": {
         "type": "CentralTransitive",
-        "requested": "[0.1.523, )",
-        "resolved": "0.1.523",
-        "contentHash": "r67k1XPxd2N1T9yPdsqw7s598e7X3rQpDjNCz7FIEyy+VEHuFY8kCvkMwXr7/ZtQiJs4hhBVnPKJqE9xG6eisw==",
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "ayPOsBj1UaoScVyX4hjermn5sPZbpPubqRnrWyvHwuh6KKVFXkCm5klfK6t/jMNAp141Nm+V/2u3/+KAs+hUPg==",
         "dependencies": {
-          "KeepShell.Localization": "0.1.523"
+          "KeepShell.Localization": "0.1.590"
         }
       },
       "Serilog": {

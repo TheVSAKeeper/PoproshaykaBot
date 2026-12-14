@@ -37,11 +37,11 @@
       },
       "KeepShell.Updates": {
         "type": "Direct",
-        "requested": "[0.1.523, )",
-        "resolved": "0.1.523",
-        "contentHash": "r67k1XPxd2N1T9yPdsqw7s598e7X3rQpDjNCz7FIEyy+VEHuFY8kCvkMwXr7/ZtQiJs4hhBVnPKJqE9xG6eisw==",
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "ayPOsBj1UaoScVyX4hjermn5sPZbpPubqRnrWyvHwuh6KKVFXkCm5klfK6t/jMNAp141Nm+V/2u3/+KAs+hUPg==",
         "dependencies": {
-          "KeepShell.Localization": "0.1.523"
+          "KeepShell.Localization": "0.1.590"
         }
       },
       "Meziantou.Analyzer": {
@@ -112,9 +112,9 @@
       },
       "KeepShell.Localization": {
         "type": "CentralTransitive",
-        "requested": "[0.1.550, )",
-        "resolved": "0.1.550",
-        "contentHash": "CK5mLYLhyJ9DfFGRNYICKVYrm5yen4mAGhaopOhMC93km1XPgm3VO/hG5iycguH19cPijv6XaDhtzCOm1ZV4UA=="
+        "requested": "[0.1.590, )",
+        "resolved": "0.1.590",
+        "contentHash": "xGvaZgcVL4rP0prcfQ/LQI9Wo596BAvXg48XErR5GOrncyzbYDBbs/PLqyXuRN3fZ3BOZ3gxsYwhO+8W+LAD6Q=="
       }
     }
   }
