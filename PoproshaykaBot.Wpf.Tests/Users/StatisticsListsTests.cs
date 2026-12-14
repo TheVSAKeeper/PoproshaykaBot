@@ -16,6 +16,7 @@ using PoproshaykaBot.Wpf.Views;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using System.Windows.Media;
 
 namespace PoproshaykaBot.Wpf.Tests.Users;
@@ -232,6 +233,73 @@ public class StatisticsListsTests
         host.Settle();
         Assert.That(page.SelectedRow?.Source.Id, Is.EqualTo(next));
         Assert.That(list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow!), Is.Not.Null);
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public void Новый_эфир_сохраняет_положение_читаемой_строки(bool cards)
+    {
+        using var page = CreateStreamsPage(out var store, Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        page.IsCardsView = cards;
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+
+        var list = (ListBox)view.FindName(cards ? "SessionCards" : "SessionsList")!;
+        var scroll = Descendants<ScrollViewer>(list).First();
+        scroll.ScrollToVerticalOffset(800);
+        host.Settle();
+        var viewport = Descendants<ScrollContentPresenter>(list).First();
+        var visible = list.Items.Cast<StreamSessionRowViewModel>()
+            .Select(item => (Item: item, Row: list.ItemContainerGenerator.ContainerFromItem(item) as ListBoxItem))
+            .Where(item => item.Row is not null)
+            .Select(item => (item.Item, Top: item.Row!.TranslatePoint(default, viewport).Y, item.Row!.ActualHeight))
+            .First(item => item.Top >= -Tolerance && item.Top + item.ActualHeight <= viewport.ActualHeight + Tolerance);
+
+        Assert.That(store.TryAppend(Session(60, segments: 1)), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+        Assert.That(VisibleItemTop(list, visible.Item), Is.EqualTo(visible.Top).Within(Tolerance));
+
+        scroll.ScrollToTop();
+        host.Settle();
+        Assert.That(store.TryAppend(Session(61, segments: 1)), Is.True);
+        page.RefreshCommand.Execute(null);
+        host.Settle();
+        Assert.That(scroll.VerticalOffset, Is.Zero);
+        Assert.That(list.SelectedItem, Is.Null);
+        Assert.That(((StreamSessionRowViewModel)list.Items[0]).Source.StartedAt,
+            Is.EqualTo(page.SortedSessions.Max(row => row.Source.StartedAt)));
+    }
+
+    [TestCase("SessionsList", false)]
+    [TestCase("SessionCards", true)]
+    public void Home_и_End_выбирают_первый_и_последний_эфир(string listName, bool cards)
+    {
+        using var page = CreateStreamsPage(Enumerable.Range(0, 60).Select(index => Session(index, segments: 1)).ToArray());
+        page.IsCardsView = cards;
+        var view = new StreamHistoryPageView { DataContext = page };
+        using var host = VisualTestHost.Show(new Window { Content = view }, 970, 920);
+        host.Settle();
+        var list = (ListBox)view.FindName(listName)!;
+
+        foreach (var (key, index) in new[] { (Key.End, list.Items.Count - 1), (Key.Home, 0) })
+        {
+            var args = new KeyEventArgs(Keyboard.PrimaryDevice, PresentationSource.FromVisual(list)!, Environment.TickCount, key)
+            {
+                RoutedEvent = Keyboard.PreviewKeyDownEvent,
+            };
+            list.RaiseEvent(args);
+            host.Settle();
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(args.Handled, Is.True);
+                Assert.That(page.SelectedRow, Is.SameAs(list.Items[index]));
+                Assert.That(list.SelectedItem, Is.SameAs(page.SelectedRow));
+                Assert.That(list.ItemContainerGenerator.ContainerFromIndex(index), Is.Not.Null);
+            }
+        }
     }
 
     [Test]

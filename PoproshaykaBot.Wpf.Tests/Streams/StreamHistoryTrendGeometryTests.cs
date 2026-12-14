@@ -1004,6 +1004,44 @@ public class StreamHistoryTrendGeometryTests
         return (top, top + container.ActualHeight);
     }
 
+    [TestCase(970, 17)]
+    [TestCase(986, 419)]
+    [TestCase(1002, 4530)]
+    public void Таблица_на_крупном_шрифте_показывает_целое_число_и_сохраняет_режим(int width, int peak)
+    {
+        FontScaleManager.Apply(1.6);
+        try
+        {
+            using var page = CreatePage(peak: peak);
+            var view = new StreamHistoryPageView { DataContext = page };
+            using var host = VisualTestHost.Show(new Window { Content = view }, width, 1050);
+            host.Settle();
+            page.TrySelectAt(0);
+            host.Settle();
+
+            var list = (ListBox)view.FindName("SessionsList")!;
+            var container = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(page.SelectedRow)!;
+            var text = StreamHistoryPageViewModel.FormatNumber(peak);
+            var cell = Descendants<TextBlock>(container).Single(block => Grid.GetColumn(block) == 6 && block.Text == text);
+            var viewer = FindChild<ScrollViewer>(list)!;
+            var right = cell.TranslatePoint(new Point(cell.ActualWidth, 0), viewer).X;
+
+            using (Assert.EnterMultipleScope())
+            {
+                Assert.That(page.IsTableView, Is.True);
+                Assert.That(cell.IsVisible, Is.True);
+                Assert.That(right, Is.LessThanOrEqualTo(viewer.ViewportWidth + Tolerance));
+                Assert.That(LayoutInformation.GetLayoutClip(cell), Is.Null);
+                Assert.That(view.TableDetailsCaption, Does.Contain("игра"));
+                Assert.That(((Button)view.FindName("SortMenuButton")!).IsVisible, Is.True);
+            }
+        }
+        finally
+        {
+            FontScaleManager.Apply(1);
+        }
+    }
+
     private static int LastPartiallyVisible(ItemsControl list, ScrollViewer viewer)
     {
         for (var index = 0; index < list.Items.Count; index++)

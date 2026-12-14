@@ -1,4 +1,5 @@
 ﻿using KeepShell.Services.Platform;
+using PoproshaykaBot.Wpf.Infrastructure;
 using PoproshaykaBot.Wpf.ViewModels;
 using System.Collections.Specialized;
 using System.ComponentModel;
@@ -111,6 +112,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private StreamHistoryPageViewModel? _viewModel;
     private StreamSessionChatterRowViewModel? _pressedChatter;
     private INotifyCollectionChanged? _trendCollection;
+    private DispatcherOperation? _sessionScroll;
 
     public StreamHistoryPageView()
         : this(new ClipboardService())
@@ -134,6 +136,13 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         SizeChanged += OnSizeChanged;
         HeaderStack.SizeChanged += OnHeaderOrTableChromeSizeChanged;
         SessionsHeader.SizeChanged += OnHeaderOrTableChromeSizeChanged;
+        SessionsTable.SizeChanged += (_, e) =>
+        {
+            if (e.WidthChanged)
+            {
+                QueueTableColumns();
+            }
+        };
         DetailSplit.SizeChanged += OnDetailSplitSizeChanged;
         TrendStrip.SizeChanged += OnTrendGeometryChanged;
         TrendOverlay.SizeChanged += OnTrendGeometryChanged;
@@ -258,6 +267,9 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
             AttachTrendCollection(_viewModel.Trend);
             SyncSessionLists(_viewModel);
+            _viewModel.Sessions.CollectionChanged -= OnTableSessionsChanged;
+            _viewModel.Sessions.CollectionChanged += OnTableSessionsChanged;
+            InvalidateTableColumnMinimums();
 
             ScrollToSelection(_viewModel);
             UpdateTrendOverlayLabels();
@@ -266,6 +278,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnIsVisibleChanged(object sender, DependencyPropertyChangedEventArgs e)
     {
+        _sessionScroll?.Abort();
         if (!IsVisible || !IsLoaded || _viewModel is null)
         {
             return;
@@ -280,6 +293,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _sessionScroll?.Abort();
         _chatterAvailabilityTimer.Stop();
         _pressedChatter = null;
         FontScaleManager.Changed -= OnFontScaleChanged;
@@ -288,11 +302,13 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.Sessions.CollectionChanged -= OnTableSessionsChanged;
         }
     }
 
     private void OnFontScaleChanged(object? sender, double scale)
     {
+        InvalidateTableColumnMinimums();
         ApplyScaledFloors();
         _layoutApplied = false;
         _detailApplied = false;
@@ -336,9 +352,9 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnHeaderOrTableChromeSizeChanged(object sender, SizeChangedEventArgs e)
     {
-        if (_layoutApplied && !_sideBySide && _compactStack)
+        if (_layoutApplied && !_sideBySide && e.HeightChanged)
         {
-            UpdateCompactStackedBudget(FontScaleManager.Current);
+            UpdateLayoutMode();
         }
     }
 
@@ -622,15 +638,29 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         IsSummaryStacked = width < SummarySplitWidth * scale;
 
         var height = ActualHeight;
-        var summaryConstrained = height > 0 && height < SummaryCollapseHeight * scale;
-        SummaryStripMaxHeight = summaryConstrained ? Math.Max(130, height * 0.38) : double.PositiveInfinity;
+        var viewModel = DataContext as StreamHistoryPageViewModel;
+        var headerHeight = HeaderStack.Children.OfType<UIElement>()
+            .Where(child => !ReferenceEquals(child, SummaryStrip))
+            .Sum(child => child.DesiredSize.Height);
+        var remaining = Math.Max(0, height - headerHeight);
+        var listBudget = (2 * CompactRowMinHeight + 56) * scale;
+        var detailBudget = 150 * scale;
+        var trendBudget = (TrendStripCompactHeight + 20) * scale;
+        var summaryBudget = remaining - listBudget - detailBudget - trendBudget;
+        var summaryConstrained = height > 0 && (height < SummaryCollapseHeight * scale
+            || !sideBySide && summaryBudget < (IsSummaryStacked ? 330 : 230) * scale);
+        SummaryStripMaxHeight = summaryConstrained
+            ? Math.Max(130, sideBySide ? height * 0.38 : summaryBudget)
+            : double.PositiveInfinity;
 
-        var compactStack = !sideBySide && height > 0 && height < ConstrainedStackHeight * scale;
+        var compactStack = !sideBySide && height > 0
+            && (height < ConstrainedStackHeight * scale || remaining < listBudget + detailBudget);
 
-        if (DataContext is StreamHistoryPageViewModel viewModel)
+        if (viewModel is not null)
         {
             viewModel.IsSummaryHeightConstrained = summaryConstrained;
-            viewModel.IsTrendAutoHidden = compactStack;
+            viewModel.IsTrendAutoHidden = compactStack
+                || !sideBySide && height > 0 && remaining < listBudget + detailBudget + trendBudget;
         }
 
         return compactStack;
@@ -753,10 +783,10 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         var tableOverhead = MeasureTableOverheadHeight(cards);
         var desiredTableHeight = cards
             ? Math.Ceiling(tableOverhead + (CardCompactHeight * scale) + 6)
-            : Math.Ceiling(tableOverhead + (CompactVisibleRows * MeasureSessionRowHeight()));
+            : Math.Ceiling(tableOverhead + ((hasSelection ? 2 : CompactVisibleRows) * MeasureSessionRowHeight()));
         var targetListMin = Math.Max(CompactListRowMinHeight, desiredTableHeight);
 
-        var detailTarget = hasSelection ? CompactDetailRowMinHeight : CompactDetailEmptyMinHeight;
+        var detailTarget = hasSelection ? CompactDetailRowMinHeight * scale : CompactDetailEmptyMinHeight;
         var detailFloor = hasSelection ? CompactDetailCardFloorHeight : CompactDetailEmptyFloorHeight;
 
         var totalHeight = ActualHeight;
@@ -859,17 +889,20 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
+            _viewModel.Sessions.CollectionChanged -= OnTableSessionsChanged;
         }
 
         DetachTrendCollection();
 
         _viewModel = e.NewValue as StreamHistoryPageViewModel;
         SyncSessionLists(_viewModel);
+        InvalidateTableColumnMinimums();
 
         if (_viewModel is not null)
         {
             _viewModel.PropertyChanged -= OnViewModelPropertyChanged;
             _viewModel.PropertyChanged += OnViewModelPropertyChanged;
+            _viewModel.Sessions.CollectionChanged += OnTableSessionsChanged;
             AttachTrendCollection(_viewModel.Trend);
             _layoutApplied = false;
             UpdateLayoutMode();
@@ -892,12 +925,17 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         if (e.PropertyName == nameof(StreamHistoryPageViewModel.IsCardsView))
         {
             SyncSessionLists(viewModel);
+            QueueTableColumns();
         }
 
         if (e.PropertyName == nameof(StreamHistoryPageViewModel.IsCardsView)
-            || (_compactStack && e.PropertyName == nameof(StreamHistoryPageViewModel.HasSelection)))
+            || e.PropertyName == nameof(StreamHistoryPageViewModel.HasSelection))
         {
-            _layoutApplied = false;
+            if (e.PropertyName == nameof(StreamHistoryPageViewModel.IsCardsView))
+            {
+                _layoutApplied = false;
+            }
+
             UpdateLayoutMode();
         }
 
@@ -1159,27 +1197,25 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void ScrollToSelection(StreamHistoryPageViewModel viewModel)
     {
+        _sessionScroll?.Abort();
         if (viewModel.SelectedRow?.Source.Id is not { } id)
         {
             return;
         }
 
-        _ = Dispatcher.BeginInvoke(
+        var list = viewModel.IsCardsView ? SessionCards : SessionsList;
+        ListInsertionAnchor.Cancel(list);
+        _sessionScroll = Dispatcher.BeginInvoke(
             () =>
             {
-                if (!ReferenceEquals(viewModel, _viewModel) || viewModel.SelectedRow is not { } row || row.Source.Id != id)
+                _sessionScroll = null;
+                if (!ReferenceEquals(viewModel, _viewModel) || IsLoaded && !list.IsVisible
+                    || viewModel.SelectedRow is not { } row || row.Source.Id != id)
                 {
                     return;
                 }
 
-                if (viewModel.IsCardsView)
-                {
-                    SessionCards.ScrollIntoView(row);
-                }
-                else
-                {
-                    SessionsList.ScrollIntoView(row);
-                }
+                list.ScrollIntoView(row);
             },
             DispatcherPriority.Background);
     }
