@@ -127,6 +127,13 @@ public static class ListInsertionAnchor
 
         private void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e)
         {
+            // Лента донатов убирает старейшую запись сразу после вставки новой.
+            if (e.Action == NotifyCollectionChangedAction.Remove
+                && _restore is not null && e.OldStartingIndex == _list.Items.Count)
+            {
+                return;
+            }
+
             if (e.Action != NotifyCollectionChangedAction.Add)
             {
                 Clear();

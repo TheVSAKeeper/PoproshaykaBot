@@ -1,5 +1,6 @@
 ﻿using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Media;
 using System.Windows.Threading;
 using System.IO;
 using KeepShell.Testing;
@@ -79,6 +80,61 @@ public sealed class DonateStreamLiveFeedTests
             Assert.That(row.DataContext, Is.SameAs(reading));
             Assert.That(list.SelectedItem, Is.SameAs(reading));
             Assert.That(row.TranslatePoint(new Point(), list).Y, Is.InRange(0, list.ActualHeight - row.ActualHeight));
+        }
+        finally
+        {
+            root.Delete(true);
+        }
+    }
+
+    [Test]
+    [Apartment(ApartmentState.STA)]
+    public void LiveArrivalKeepsPartiallyReadDonationWhenFeedDropsOldestRow()
+    {
+        TestResources.Ensure();
+        var root = Directory.CreateTempSubdirectory();
+        try
+        {
+            using var page = new DonationsPageViewModel(new DonateStreamArchive(root.FullName),
+                () => throw new AssertionException("Не запрашивали кабинет"), new ShellPreferences(new MemorySettings()),
+                new((_, _, _, ct) => Task.Delay(Timeout.InfiniteTimeSpan, ct)));
+            var rows = page.Live.Rows;
+            for (var index = 0; index < 200; index++)
+            {
+                var message = string.Join(" ", Enumerable.Repeat($"Сообщение {index} для проверки прокрутки.", 1 + index % 6));
+                rows.Add(new($"entry-{index}", "23.09.2026 15:47", $"Имя {index}", message, index, false));
+            }
+
+            var view = new DonationsPageView { DataContext = page };
+            using var host = VisualTestHost.Show(new Window { Content = view }, 940, 640);
+            host.Settle();
+            var list = (ListBox)view.FindName("History");
+            var reading = rows[44];
+            list.ScrollIntoView(reading);
+            host.Settle();
+
+            var row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(reading);
+            DependencyObject ancestor = row;
+            while (ancestor is not ScrollContentPresenter)
+            {
+                ancestor = VisualTreeHelper.GetParent(ancestor);
+            }
+
+            var viewport = (ScrollContentPresenter)ancestor;
+            var scroll = (ScrollViewer)viewport.TemplatedParent;
+            scroll.ScrollToVerticalOffset(scroll.VerticalOffset + row.TranslatePoint(default, viewport).Y + 10);
+            host.Settle();
+            row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(reading);
+            var top = row.TranslatePoint(default, viewport).Y;
+            Assert.That(top, Is.EqualTo(-10).Within(0.5));
+
+            rows.Insert(0, new("new", "23.09.2026 15:48", "Новый участник", "Спасибо", 9m, false));
+            rows.RemoveAt(rows.Count - 1);
+            host.Settle();
+
+            row = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(reading);
+            Assert.That(row, Is.Not.Null);
+            Assert.That(row.TranslatePoint(default, viewport).Y, Is.EqualTo(top).Within(0.5));
         }
         finally
         {
