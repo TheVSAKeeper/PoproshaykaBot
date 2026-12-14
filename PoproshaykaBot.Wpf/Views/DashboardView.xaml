@@ -619,6 +619,51 @@
                 Padding="8"
                 Visibility="{Binding HasTiles, Converter={StaticResource BoolToVisibility}}">
             <DockPanel LastChildFill="True">
+                <Border DockPanel.Dock="Top"
+                        Background="{DynamicResource Bg.Surface}"
+                        BorderBrush="{DynamicResource Border.Subtle}"
+                        BorderThickness="1"
+                        CornerRadius="{DynamicResource Radius.S}"
+                        Padding="10,4"
+                        Margin="0,0,0,6">
+                    <Border.Style>
+                        <Style TargetType="Border">
+                            <Setter Property="Visibility" Value="Collapsed" />
+                            <Style.Triggers>
+                                <MultiDataTrigger>
+                                    <MultiDataTrigger.Conditions>
+                                        <Condition Binding="{Binding IsCompactPreset}" Value="True" />
+                                        <Condition Binding="{Binding IsEditing}" Value="False" />
+                                        <Condition Binding="{Binding ObsStatusTile.IsDisabled}" Value="False" />
+                                    </MultiDataTrigger.Conditions>
+                                    <Setter Property="Visibility" Value="Visible" />
+                                </MultiDataTrigger>
+                            </Style.Triggers>
+                        </Style>
+                    </Border.Style>
+                    <WrapPanel DataContext="{Binding ObsStatusTile}">
+                        <TextBlock Text="{Binding ConnectionText}"
+                                   Style="{StaticResource TextBlock.Subtle}"
+                                   ToolTip="{Binding ConnectionToolTip}"
+                                   Margin="0,0,12,0" />
+                        <TextBlock Text="{Binding ForegroundMicrophone.MicrophoneStatusText}">
+                            <TextBlock.Style>
+                                <Style TargetType="TextBlock" BasedOn="{StaticResource TextBlock.Subtle}">
+                                    <Setter Property="Visibility" Value="Collapsed" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding ForegroundMicrophone.IsActiveState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                        </DataTrigger>
+                                        <DataTrigger Binding="{Binding ForegroundMicrophone.IsMutedState}" Value="True">
+                                            <Setter Property="Visibility" Value="Visible" />
+                                            <Setter Property="Foreground" Value="{DynamicResource State.WarningText}" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </TextBlock.Style>
+                        </TextBlock>
+                    </WrapPanel>
+                </Border>
                 <ScrollViewer x:Name="BandsScroll"
                               AutomationProperties.Name="Сетка плиток дашборда"
                               HorizontalScrollBarVisibility="Disabled"
