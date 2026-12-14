@@ -352,6 +352,10 @@ public partial class App : Application
                     {
                         shell.OpenConnectYouTube();
                     }
+                    else if (firstRunOutcome == FirstRunStartOutcome.ConnectTwitch)
+                    {
+                        shell.OpenConnectTwitch();
+                    }
                     else if (firstRunOutcome is FirstRunStartOutcome.OpenDashboard or FirstRunStartOutcome.StartFresh)
                     {
                         shell.OpenOverview();

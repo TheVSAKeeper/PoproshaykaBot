@@ -318,7 +318,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         BotLifecyclePhase.Connecting => "Отменить",
         BotLifecyclePhase.Connected => IsDisconnectConfirmationArmed ? "Точно отключить?" : "Отключить бота",
         BotLifecyclePhase.Disconnecting => "Отключение...",
-        _ => "Подключить бота",
+        _ => EnabledConnectionPlatforms() switch
+        {
+            [var platform] => $"Подключить {platform}",
+            _ => "Подключить бота",
+        },
     };
 
     public string ConnectButtonAutomationName => IsDisconnectConfirmationArmed
@@ -348,10 +352,7 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
                 return $"Подключение недоступно. Не настроено: {string.Join(", ", OnboardingBanner.MissingItems)}.";
             }
 
-            var enabled = _platformRegistry?.All
-                .Where(static platform => platform.IsEnabled)
-                .Select(static platform => platform.DisplayName)
-                .ToArray() ?? [];
+            var enabled = EnabledConnectionPlatforms();
 
             if (_platformRegistry is not null && enabled.Length == 0)
             {
@@ -503,6 +504,11 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
     public void OpenConnectYouTube()
     {
         OpenMultistream(StreamingPlatform.YouTube, fromOverview: true);
+    }
+
+    internal void OpenConnectTwitch()
+    {
+        OpenMultistream(StreamingPlatform.Twitch, fromOverview: true);
     }
 
     public void OpenOverview()
@@ -1242,9 +1248,15 @@ public sealed partial class ShellViewModel : ShellViewModelBase, IDisposable
         RefreshPartialFailureStatus();
         OnPropertyChanged(nameof(IsConnectBlockedBySetup));
         OnPropertyChanged(nameof(IsConnectButtonPrimary));
+        OnPropertyChanged(nameof(ConnectButtonText));
+        OnPropertyChanged(nameof(ConnectButtonAutomationName));
         OnPropertyChanged(nameof(ConnectButtonTooltip));
         ToggleConnectCommand.NotifyCanExecuteChanged();
     }
+
+    private string[] EnabledConnectionPlatforms() => _platformRegistry?.All
+        .Where(static platform => platform.IsEnabled)
+        .Select(static platform => platform.DisplayName).ToArray() ?? [];
 
     public void SuppressNextConnectErrorDialog()
     {
