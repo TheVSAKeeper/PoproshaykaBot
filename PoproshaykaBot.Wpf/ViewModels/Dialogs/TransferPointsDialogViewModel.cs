@@ -551,8 +551,9 @@ public sealed partial class TransferPointsDialogViewModel : ObservableObject, ID
             return;
         }
 
-        var summary = $"Перенесётся: {effectivePreview.TransferredCount} чел. · {FormatNumber(effectivePreview.TotalPoints)} {_pointTerm.ForCount(effectivePreview.TotalPoints)}";
-        if (effectivePreview.SkippedCount > 0)
+        var summary = IsManualSelection ? $"Отмечено: {effectivePreview.Users.Count} чел. · " : string.Empty;
+        summary += $"Перенесётся: {effectivePreview.TransferredCount} чел. · {FormatNumber(effectivePreview.TotalPoints)} {_pointTerm.ForCount(effectivePreview.TotalPoints)}";
+        if (IsManualSelection || effectivePreview.SkippedCount > 0)
         {
             summary += $" · пропущено: {effectivePreview.SkippedCount} чел.";
         }
@@ -649,9 +650,13 @@ public sealed partial class TransferUserRowViewModel : ObservableObject
 {
     private readonly Action<PlatformUserKey, bool> _onSelectionChanged;
     private readonly PointTerm _pointTerm;
+    private readonly string _selectedStatusText;
     private string? _countersText;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(WillTransfer))]
+    [NotifyPropertyChangedFor(nameof(IsWarning))]
+    [NotifyPropertyChangedFor(nameof(StatusText))]
     private bool _isSelected;
 
     public TransferUserRowViewModel(
@@ -672,9 +677,7 @@ public sealed partial class TransferUserRowViewModel : ObservableObject
             ? $"{preview.SourceUserName} → {targetName}"
             : preview.SourceUserName;
 
-        WillTransfer = preview.WillTransfer;
-        IsWarning = preview.SkipReason is PointsTransferSkipReason.MissingTargetAccountLink or PointsTransferSkipReason.AmbiguousTargetAccountLink;
-        StatusText = preview.SkipReason switch
+        _selectedStatusText = preview.SkipReason switch
         {
             PointsTransferSkipReason.None => "Перенесётся",
             PointsTransferSkipReason.MissingTargetAccountLink => "Пропущен: нет связанного аккаунта",
@@ -696,11 +699,12 @@ public sealed partial class TransferUserRowViewModel : ObservableObject
     public string CountersText => _countersText ??=
         $"{Preview.Points.ToString("N0", UiCulture.Russian)} {_pointTerm.ForCount(Preview.Points)} · {Preview.MessageCount.ToString("N0", UiCulture.Russian)} сообщ.";
 
-    public bool WillTransfer { get; }
+    public bool WillTransfer => IsSelected && Preview.WillTransfer;
 
-    public bool IsWarning { get; }
+    public bool IsWarning => IsSelected && Preview.SkipReason is
+        PointsTransferSkipReason.MissingTargetAccountLink or PointsTransferSkipReason.AmbiguousTargetAccountLink;
 
-    public string StatusText { get; }
+    public string StatusText => IsSelected ? _selectedStatusText : "Не выбран";
 
     partial void OnIsSelectedChanged(bool value)
     {

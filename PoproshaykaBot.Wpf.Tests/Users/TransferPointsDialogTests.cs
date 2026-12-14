@@ -260,11 +260,15 @@ public sealed class TransferPointsDialogTests
 
         dialog.IsScopeSelected = true;
         Assert.That(dialog.PreviewUsers.Any(row => row.IsSelected), Is.False);
+        Assert.That(dialog.PreviewUsers.Select(row => row.StatusText), Is.All.EqualTo("Не выбран"));
         dialog.SelectAllUsersCommand.Execute(null);
         Assert.That(dialog.PreviewUsers.All(row => row.IsSelected), Is.True);
+        Assert.That(dialog.PreviewUsers.Select(row => row.StatusText), Is.All.EqualTo("Перенесётся"));
         Assert.That(dialog.TransferredCount, Is.EqualTo(2));
+        Assert.That(dialog.PreviewSummaryText, Does.Contain("Отмечено: 2").And.Contain("пропущено: 0"));
         dialog.ClearSelectedUsersCommand.Execute(null);
         Assert.That(dialog.PreviewUsers.Any(row => row.IsSelected), Is.False);
+        Assert.That(dialog.PreviewUsers.Select(row => row.StatusText), Is.All.EqualTo("Не выбран"));
         Assert.That(dialog.ExecuteTransferCommand.CanExecute(null), Is.False);
         Assert.That(dialog.PreviewUsers, Is.EqualTo(initial));
         Assert.That(publishedCounts, Is.Empty);
