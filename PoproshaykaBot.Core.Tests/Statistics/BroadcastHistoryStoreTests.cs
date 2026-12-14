@@ -291,9 +291,11 @@ public sealed partial class BroadcastHistoryStoreTests
         Assert.That(store.RecordsVersion, Is.GreaterThan(before));
         Assert.That(store.GetVisibleTimeline().Single().BroadcastId, Is.EqualTo(record.Id));
         var appended = store.RecordsVersion;
-        Assert.That(store.TrySetHidden(record.Id, true), Is.True);
+        Assert.That(store.SetHidden(record.Id, true), Is.EqualTo(BroadcastVisibilityWriteResult.InMemoryOnly));
         Assert.That(store.RecordsVersion, Is.GreaterThan(appended));
         Assert.That(store.GetVisibleTimeline(), Is.Empty);
+        Assert.That(store.SetHidden(record.Id, false), Is.EqualTo(BroadcastVisibilityWriteResult.InMemoryOnly));
+        Assert.That(store.GetVisibleTimeline().Single().BroadcastId, Is.EqualTo(record.Id));
         Assert.That(File.ReadAllText(_broadcastsPath), Is.EqualTo("{ это невалидный json"));
     }
 

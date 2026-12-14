@@ -846,17 +846,24 @@ public sealed partial class StreamHistoryPageViewModel : ObservableObject, IPage
 
     private async Task SaveVisibilityAsync(Guid id, bool hide)
     {
-        var saved = await Task.Run(() => _historyStore.TrySetHidden(id, hide));
+        var result = await Task.Run(() => _historyStore.SetHidden(id, hide));
         if (_isDisposed)
         {
             return;
         }
 
-        Notice = saved ? null : hide
-            ? "Стрим не удалось убрать из статистики. История осталась прежней, подробности в журнале."
-            : "Стрим не удалось вернуть в статистику. История осталась прежней, подробности в журнале.";
+        Notice = result switch
+        {
+            BroadcastVisibilityWriteResult.Saved => null,
+            BroadcastVisibilityWriteResult.InMemoryOnly => hide
+                ? "Стрим скрыт только до перезапуска. Файл истории не удалось обновить."
+                : "Стрим возвращён в статистику только до перезапуска. Файл истории не удалось обновить.",
+            _ => hide
+                ? "Стрим не удалось убрать из статистики. История осталась прежней, подробности в журнале."
+                : "Стрим не удалось вернуть в статистику. История осталась прежней, подробности в журнале.",
+        };
 
-        if (saved || _refreshAfterSave)
+        if (result != BroadcastVisibilityWriteResult.Failed || _refreshAfterSave)
         {
             _refreshAfterSave = false;
             ReloadHistory();
@@ -1723,7 +1730,7 @@ public sealed partial class StreamSessionRowViewModel : ObservableObject
             UiCulture.Russian,
             $"{TitleFormatted}, {GameFormatted}, {StartedAtFormatted}, эфир {DurationFormatted}, "
             + $"сообщений {MessageCountFormatted}, чаттеров {ChatterCountFormatted}, "
-            + $"пик {PeakViewersFormatted}, средние {AverageViewersFormatted}");
+            + $"пик {PeakViewersFormatted}, средние {AverageViewersFormatted}{(IsHidden ? ". Убран из статистики" : string.Empty)}");
     }
 
     public void ApplyDeltas(

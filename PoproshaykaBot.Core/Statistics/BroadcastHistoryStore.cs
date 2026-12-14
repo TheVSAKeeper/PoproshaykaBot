@@ -299,7 +299,10 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
         }
     }
 
-    public virtual bool TrySetHidden(Guid id, bool isHidden)
+    public virtual bool TrySetHidden(Guid id, bool isHidden) =>
+        SetHidden(id, isHidden) != BroadcastVisibilityWriteResult.Failed;
+
+    public virtual BroadcastVisibilityWriteResult SetHidden(Guid id, bool isHidden)
     {
         lock (_syncLock)
         {
@@ -308,12 +311,12 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
             if (broadcast == null)
             {
                 _logger?.LogWarning("BroadcastHistoryStore: эфир {BroadcastId} не найден, признак скрытия не изменён", id);
-                return false;
+                return BroadcastVisibilityWriteResult.Failed;
             }
 
             if (broadcast.IsHidden == isHidden)
             {
-                return true;
+                return _canWriteSource ? BroadcastVisibilityWriteResult.Saved : BroadcastVisibilityWriteResult.InMemoryOnly;
             }
 
             var previous = broadcast.IsHidden;
@@ -334,7 +337,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 broadcast.IsHidden = previous;
                 _sourceDirty = hadSourceDirty;
                 _projectionDirty = hadProjectionDirty;
-                return false;
+                return BroadcastVisibilityWriteResult.Failed;
             }
 
             if (_canWriteSource && _projectionDirty && _canWriteProjection)
@@ -351,7 +354,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                     _broadcastsPath,
                     id);
 
-                return true;
+                return BroadcastVisibilityWriteResult.InMemoryOnly;
             }
 
             _logger?.LogInformation(
@@ -359,7 +362,7 @@ public class BroadcastHistoryStore : IFlushableHistoryStore
                 id,
                 isHidden ? "скрыт из статистики" : "возвращён в статистику");
 
-            return true;
+            return BroadcastVisibilityWriteResult.Saved;
         }
     }
 

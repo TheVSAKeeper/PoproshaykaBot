@@ -486,17 +486,17 @@ public sealed class SettingsNavigationSaveTests
             }));
         }
 
-        public override bool TrySetHidden(Guid id, bool isHidden)
+        public override BroadcastVisibilityWriteResult SetHidden(Guid id, bool isHidden)
         {
             var thread = Environment.CurrentManagedThreadId;
             _entered.SetResult(thread);
             if (thread == _caller)
             {
-                return false;
+                return BroadcastVisibilityWriteResult.Failed;
             }
 
             _release.Wait();
-            return base.TrySetHidden(id, isHidden);
+            return base.SetHidden(id, isHidden);
         }
     }
 
