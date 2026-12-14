@@ -250,6 +250,12 @@
                                     <TextBlock Grid.Column="1" Text="{Binding SendHint}" Style="{StaticResource Broadcast.Hint}" VerticalAlignment="Center" Margin="10,0,0,0"
                                                Visibility="{Binding SendHint, Converter={StaticResource NullToVisibility}}" />
                                 </Grid>
+                                <Button Content="Запустить рассылку…"
+                                        Command="{Binding StartManualScheduleCommand}"
+                                        Style="{StaticResource Button.Secondary}"
+                                        HorizontalAlignment="Left"
+                                        Margin="0,0,0,8"
+                                        Visibility="{Binding CanManageManualSchedule, Converter={StaticResource BoolToVisibility}}" />
                                 <TextBlock Text="{Binding LastDispatch}" TextWrapping="Wrap" Margin="0,0,0,8" Visibility="{Binding LastDispatch, Converter={StaticResource NullToVisibility}}" />
                                 <WrapPanel>
                                     <CheckBox Content="Включить в расписание" IsChecked="{Binding SelectedBroadcast.Enabled}" Margin="0,0,14,4" Style="{StaticResource CheckBox.Default}" />
@@ -296,15 +302,7 @@
                                TextWrapping="Wrap"
                                Margin="0,0,0,6"
                                Visibility="{Binding Notice, Converter={StaticResource NullToVisibility}}" />
-                    <Grid>
-                        <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="Auto" /></Grid.ColumnDefinitions>
-                        <WrapPanel Grid.Column="1" HorizontalAlignment="Right">
-                            <Button Content="Вернуть стандартные" Command="{Binding RestoreDefaultsCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0"
-                                    Visibility="{Binding CanRestoreDefaults, Converter={StaticResource BoolToVisibility}}" />
-                            <Button Content="Отменить изменения" Command="{Binding RevertCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,0" />
-                            <Button x:Name="SaveButton" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" Style="{StaticResource Button.Primary}" />
-                        </WrapPanel>
-                        <TextBlock VerticalAlignment="Center" Margin="0,0,6,0" Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
+                        <TextBlock Margin="0,0,0,6" Visibility="{Binding IsBroadcast, Converter={StaticResource BoolToVisibility}}">
                             <TextBlock.Style>
                                 <Style TargetType="TextBlock" BasedOn="{StaticResource Broadcast.Hint}">
                                     <Setter Property="Text" Value="Нет несохранённых изменений" />
@@ -312,7 +310,12 @@
                                 </Style>
                             </TextBlock.Style>
                         </TextBlock>
-                    </Grid>
+                    <WrapPanel HorizontalAlignment="Right">
+                        <Button Content="Вернуть стандартные" Command="{Binding RestoreDefaultsCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,4"
+                                Visibility="{Binding CanRestoreDefaults, Converter={StaticResource BoolToVisibility}}" />
+                        <Button Content="Отменить изменения" Command="{Binding RevertCommand}" Style="{StaticResource Button.Secondary}" Margin="0,0,8,4" />
+                        <Button x:Name="SaveButton" Content="{Binding SaveLabel}" Command="{Binding SaveCommand}" Style="{StaticResource Button.Primary}" Margin="0,0,0,4" />
+                    </WrapPanel>
                 </StackPanel>
             </Grid>
         </Border>

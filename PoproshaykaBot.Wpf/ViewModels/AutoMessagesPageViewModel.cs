@@ -102,6 +102,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     private IReadOnlyList<BroadcastProfileChip> _profileChips = [];
 
     public string TimerLabel => _scheduler.IsActive ? "Идёт отправка по расписанию" : "Отправка по расписанию остановлена";
+    public bool CanManageManualSchedule => IsBroadcast && !_scheduler.IsActive && !_scheduler.AutomaticStartEnabled;
     public string? NextScheduledSend => IsBroadcast && SelectedBroadcast is { } item && !HasUnsavedChanges
         && _scheduler.GetNextBroadcastTime(item.Id) is { } time ? $"Следующая отправка в {time:HH:mm:ss}." : null;
 
@@ -117,7 +118,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
             if (!MatchesActiveProfile(item)) return item.BroadcastProfileIds.Any(_profileNames.ContainsKey)
                 ? "Примените один из выбранных профилей эфира." : "Выберите существующий профиль рассылки.";
             if (!_scheduler.IsActive) return _saved.Enabled ? "Дождитесь запуска рассылки с началом эфира."
-                : "Запустите рассылку на плитке «Рассылка».";
+                : "Сначала запустите отправку по расписанию.";
             return "Сообщения нет в действующем расписании.";
         }
     }
@@ -445,6 +446,8 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         }
 
         OnPropertyChanged(nameof(TimerLabel));
+        OnPropertyChanged(nameof(CanManageManualSchedule));
+        StartManualScheduleCommand.NotifyCanExecuteChanged();
         OnPropertyChanged(nameof(ConditionHint));
         var selected = SelectedBroadcast;
         OnPropertyChanged(nameof(NextScheduledSend));
@@ -498,6 +501,7 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
         SaveCommand.NotifyCanExecuteChanged();
         RevertCommand.NotifyCanExecuteChanged();
         SendNowCommand.NotifyCanExecuteChanged();
+        StartManualScheduleCommand.NotifyCanExecuteChanged();
     }
 
     private bool CanSave() => HasUnsavedChanges;
@@ -582,6 +586,24 @@ public sealed partial class AutoMessagesPageViewModel : ObservableObject, IUnsav
     }
 
     private bool CanSendNow() => IsBroadcast && SelectedBroadcast is not null && SendHint is null;
+
+    private bool CanStartManualSchedule() => CanManageManualSchedule && !HasUnsavedChanges
+        && BroadcastChannelSelection.Resolve(_broadcastState, _platforms) is not null;
+
+    [RelayCommand(CanExecute = nameof(CanStartManualSchedule))]
+    private void StartManualSchedule()
+    {
+        var channel = BroadcastChannelSelection.Resolve(_broadcastState, _platforms);
+        if (channel is null || !CanStartManualSchedule()
+            || !_dialogs.Confirm("Запуск рассылки", "Начать регулярную отправку сохранённых сообщений по расписанию?")
+            || !CanStartManualSchedule() || channel != BroadcastChannelSelection.Resolve(_broadcastState, _platforms))
+        {
+            return;
+        }
+
+        _scheduler.Start(channel);
+        RefreshRuntime();
+    }
 
     [RelayCommand(CanExecute = nameof(CanSendNow))]
     private Task SendNowAsync() => SelectedBroadcast is { } item

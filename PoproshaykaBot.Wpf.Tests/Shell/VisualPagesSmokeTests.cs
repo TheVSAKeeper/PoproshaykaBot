@@ -672,7 +672,8 @@ public sealed class VisualPagesSmokeTests
             if (!initiallyActive)
             {
                 Assert.That(page.SendNowCommand.CanExecute(null), Is.False);
-                Assert.That(page.SendHint, Does.Contain("на плитке «Рассылка»"));
+                Assert.That(page.SendHint, Does.Contain("отправку по расписанию"));
+                Assert.That(page.CanManageManualSchedule, Is.True);
             }
             page.Enabled = true;
             Assert.That(page.TrySaveDraft(), Is.EqualTo(expectedEnabled));
