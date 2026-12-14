@@ -8,6 +8,7 @@ using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Data;
 using System.Windows.Input;
+using System.Windows.Media;
 using System.Windows.Threading;
 
 namespace PoproshaykaBot.Wpf.Views;
@@ -87,6 +88,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private const double TrendLabelGap = 6;
 
     private readonly IClipboardService _clipboard;
+    private readonly DispatcherTimer _chatterAvailabilityTimer;
 
     private bool _sideBySide;
     private bool _layoutApplied;
@@ -107,6 +109,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     private double? _detailShare;
     private GridLength? _stackedDetailHeight;
     private StreamHistoryPageViewModel? _viewModel;
+    private StreamSessionChatterRowViewModel? _pressedChatter;
     private INotifyCollectionChanged? _trendCollection;
 
     public StreamHistoryPageView()
@@ -117,8 +120,14 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
     public StreamHistoryPageView(IClipboardService clipboard)
     {
         _clipboard = clipboard;
+        _chatterAvailabilityTimer = new DispatcherTimer(DispatcherPriority.Background, Dispatcher)
+        {
+            Interval = TimeSpan.FromSeconds(1),
+        };
+        _chatterAvailabilityTimer.Tick += (_, _) => UpdateVisibleChatterAvailability();
 
         InitializeComponent();
+        ChatterList.IsVisibleChanged += (_, _) => UpdateChatterAvailabilityTimer();
         ApplyScaledFloors();
 
         DataContextChanged += OnDataContextChanged;
@@ -236,6 +245,7 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnLoaded(object sender, RoutedEventArgs e)
     {
+        UpdateChatterAvailabilityTimer();
         FontScaleManager.Changed -= OnFontScaleChanged;
         FontScaleManager.Changed += OnFontScaleChanged;
         ApplyScaledFloors();
@@ -270,6 +280,8 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
 
     private void OnUnloaded(object sender, RoutedEventArgs e)
     {
+        _chatterAvailabilityTimer.Stop();
+        _pressedChatter = null;
         FontScaleManager.Changed -= OnFontScaleChanged;
         DetachTrendCollection();
 
@@ -1278,9 +1290,56 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
         return true;
     }
 
+    private void UpdateChatterAvailabilityTimer()
+    {
+        _chatterAvailabilityTimer.IsEnabled = ChatterList.IsLoaded && ChatterList.IsVisible;
+        if (_chatterAvailabilityTimer.IsEnabled)
+        {
+            UpdateVisibleChatterAvailability();
+        }
+    }
+
+    internal void UpdateVisibleChatterAvailability()
+    {
+        if (_viewModel is null || !ChatterList.IsVisible)
+        {
+            return;
+        }
+
+        _viewModel.UpdateChatterAvailability(RealizedChatters(ChatterList));
+    }
+
+    private static IEnumerable<StreamSessionChatterRowViewModel> RealizedChatters(DependencyObject root)
+    {
+        if (root is ListBoxItem { DataContext: StreamSessionChatterRowViewModel row })
+        {
+            yield return row;
+            yield break;
+        }
+
+        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
+        {
+            foreach (var chatter in RealizedChatters(VisualTreeHelper.GetChild(root, index)))
+            {
+                yield return chatter;
+            }
+        }
+    }
+
+    private void OnChatterRowPressed(object sender, MouseButtonEventArgs e)
+    {
+        _pressedChatter = (sender as ListBoxItem)?.DataContext as StreamSessionChatterRowViewModel;
+    }
+
     private void OnChatterRowActivated(object sender, MouseButtonEventArgs e)
     {
-        OpenChatter(sender);
+        var pressed = _pressedChatter;
+        _pressedChatter = null;
+        if (pressed is not null && sender is ListBoxItem { DataContext: var released }
+            && ReferenceEquals(pressed, released))
+        {
+            _viewModel?.TryOpenChatter(pressed);
+        }
     }
 
     private void OnChatterRowKeyDown(object sender, KeyEventArgs e)
@@ -1290,23 +1349,10 @@ public partial class StreamHistoryPageView : UserControl, IView<StreamHistoryPag
             return;
         }
 
-        if (OpenChatter(sender))
+        if (sender is ListBoxItem { DataContext: StreamSessionChatterRowViewModel chatter })
         {
             e.Handled = true;
+            _viewModel?.TryOpenChatter(chatter);
         }
-    }
-
-    private bool OpenChatter(object sender)
-    {
-        if (sender is not ListBoxItem { DataContext: StreamSessionChatterRowViewModel chatter }
-            || DataContext is not StreamHistoryPageViewModel viewModel
-            || !chatter.CanOpen)
-        {
-            return false;
-        }
-
-        viewModel.OpenChatterCommand.Execute(chatter);
-
-        return true;
     }
 }

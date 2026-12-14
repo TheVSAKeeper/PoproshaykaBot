@@ -13,6 +13,7 @@ using System.Collections.Specialized;
 using System.Globalization;
 using System.IO;
 using System.Windows;
+using System.Windows.Automation;
 using System.Windows.Controls;
 using System.Windows.Input;
 
@@ -420,9 +421,52 @@ public class StreamHistoryPageTests
             Assert.That(requested, Is.Empty);
         }
 
-        _users.TrackMessage(page.Chatters[0].Key, "Новый участник");
-        page.RefreshCommand.Execute(null);
-        Assert.That(page.Chatters[0].CanOpen, Is.True);
+        var chatter = page.Chatters[0];
+        _users.TrackMessage(chatter.Key, "Новый участник");
+        page.OpenChatterCommand.Execute(chatter);
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(page.Chatters[0], Is.SameAs(chatter));
+            Assert.That(chatter.CanOpen, Is.True);
+            Assert.That(chatter.Hint, Does.Contain("Открыть в разделе"));
+            Assert.That(requested, Is.EqualTo(new[] { chatter.Key }));
+        }
+    }
+
+    [Test]
+    public void Доступность_чаттера_обновляется_в_существующей_строке_а_старый_выбор_не_открывается()
+    {
+        using var page = Create(new MemorySettings(),
+            Session(0, "Music", chatterId: "777"),
+            Session(1, "Minecraft", chatterId: "888"));
+        page.TrySelectAt(0);
+        var view = CreateView(page, new FakeClipboard());
+        using var host = VisualTestHost.Show(new Window { Content = view }, 1000, 1000);
+        var list = (ListBox)view.FindName("ChatterList");
+        var old = page.Chatters.Single();
+        var item = (ListBoxItem)list.ItemContainerGenerator.ContainerFromItem(old);
+        Assert.That(item, Is.Not.Null);
+        Assert.That(AutomationProperties.GetName(item), Does.Contain("этой записи нет"));
+
+        _users.TrackMessage(old.Key, "Новый участник");
+        view.UpdateVisibleChatterAvailability();
+
+        using (Assert.EnterMultipleScope())
+        {
+            Assert.That(list.ItemContainerGenerator.ContainerFromItem(old), Is.SameAs(item));
+            Assert.That(item.ToolTip, Does.Contain("Открыть в разделе"));
+            Assert.That(AutomationProperties.GetName(item), Is.EqualTo(item.ToolTip));
+        }
+
+        var opened = new List<PlatformUserKey>();
+        page.UserRequested += (_, key) => opened.Add(key);
+        page.TrySelectAt(1);
+        page.TrySelectAt(0);
+        page.OpenChatterCommand.Execute(old);
+        Assert.That(opened, Is.Empty);
+        page.OpenChatterCommand.Execute(page.Chatters.Single());
+        Assert.That(opened, Is.EqualTo(new[] { old.Key }));
     }
 
     [Test]

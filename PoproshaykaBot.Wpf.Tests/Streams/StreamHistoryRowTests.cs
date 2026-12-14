@@ -128,7 +128,8 @@ public class StreamHistoryRowTests
             new(new PlatformUserKey(StreamingPlatform.Twitch, "42"), "qp_illson", messageCount),
             position,
             leader,
-            canOpen: true);
+            canOpen: true,
+            statisticsVersion: 0);
 
         Assert.Multiple(() =>
         {

@@ -701,6 +701,8 @@
                     Value="{Binding Hint}" />
             <Setter Property="AutomationProperties.Name"
                     Value="{Binding Hint}" />
+            <EventSetter Event="PreviewMouseLeftButtonDown"
+                         Handler="OnChatterRowPressed" />
             <EventSetter Event="MouseLeftButtonUp"
                          Handler="OnChatterRowActivated" />
             <EventSetter Event="KeyDown"
