@@ -1,4 +1,5 @@
-﻿using KeepShell.Bootstrap;
+﻿using CommunityToolkit.Mvvm.ComponentModel;
+using KeepShell.Bootstrap;
 using KeepShell.Mcp;
 using KeepShell.Services;
 using KeepShell.Services.Modal;
@@ -31,6 +32,7 @@ using System.Windows.Automation.Peers;
 using System.Windows.Automation.Provider;
 using System.Windows.Controls.Primitives;
 using System.Windows.Controls;
+using System.Windows.Data;
 using System.Windows.Input;
 using System.Windows.Media;
 using KeepShellMcpOptions = KeepShell.Mcp.McpServerOptions;
@@ -109,21 +111,36 @@ public sealed class VisualPagesSmokeTests
     [TestCase(typeof(BotPageView))]
     [TestCase(typeof(CommandsPageView))]
     [TestCase(typeof(SettingsPageView))]
-    public void RetainedPage_отдаёт_элементы_автоматизации_только_при_показе(Type pageType)
+    public void PageHost_отдаёт_элементы_автоматизации_только_для_текущей_страницы(Type pageType)
     {
         var page = (UserControl)Activator.CreateInstance(pageType)!;
-        var presenter = new ContentPresenter { Content = page };
-        using var host = VisualTestHost.Show(CreateHostWindow(presenter), 970, 700);
-        var peer = UIElementAutomationPeer.CreatePeerForElement(page)!;
+        var retainedPage = new NavigationItem("Проверяемая страница", default, new AutomationPageContent(page)) { KeepAlive = true };
+        var pageHost = new PageHost { Page = retainedPage };
+        var presenter = new FrameworkElementFactory(typeof(ContentPresenter));
+        presenter.SetBinding(ContentPresenter.ContentProperty, new Binding(nameof(AutomationPageContent.View)));
+        pageHost.Resources.Add(new DataTemplateKey(typeof(AutomationPageContent)),
+            new DataTemplate(typeof(AutomationPageContent)) { VisualTree = presenter });
+        using var host = VisualTestHost.Show(CreateHostWindow(pageHost), 970, 700);
+        host.Settle();
+        var peer = UIElementAutomationPeer.CreatePeerForElement(pageHost)!;
         var children = peer.GetChildren();
         Assert.That(children, Is.Not.Empty);
 
-        presenter.Visibility = Visibility.Collapsed;
-        Assert.That(peer.GetChildren(), Is.Null.Or.Empty);
+        pageHost.Page = null;
+        host.Settle();
 
-        presenter.Visibility = Visibility.Visible;
-        presenter.UpdateLayout();
+        Assert.That(page.IsLoaded, Is.True);
+        Assert.That(page.IsVisible, Is.False);
+        Assert.That(peer.GetChildren(), Is.Empty);
+
+        pageHost.Page = retainedPage;
+        host.Settle();
         Assert.That(peer.GetChildren(), Is.EqualTo(children));
+    }
+
+    private sealed class AutomationPageContent(FrameworkElement view) : ObservableObject
+    {
+        public FrameworkElement View { get; } = view;
     }
 
     [TestCase(1.0)]
