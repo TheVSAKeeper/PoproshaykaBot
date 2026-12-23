@@ -44,6 +44,7 @@
     <PackageReference Include="KeepShell.Localization" />
     <PackageReference Include="KeepShell.Mcp" />
     <PackageReference Include="KeepShell.Updates.Wpf" />
+    <PackageReference Include="KeepShell.ReleaseNotes" PrivateAssets="all" />
     <PackageReference Include="MahApps.Metro.IconPacks.Lucide" />
     <PackageReference Include="Microsoft.Web.WebView2" />
     <PackageReference Include="Serilog.Extensions.Logging" />
