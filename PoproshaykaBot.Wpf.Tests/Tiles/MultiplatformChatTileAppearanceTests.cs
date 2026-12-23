@@ -375,11 +375,12 @@ public sealed class MultiplatformChatTileAppearanceTests
         });
 
         var historySettings = new StaticChatHistorySettingsProvider(new ChatSettings { ShowHistoryInApp = true });
-        var history = new ChatHistoryManager(settings, bus, historySettings, channelCatalogStore: catalog);
+        var clock = new Support.ManualTimeProvider();
+        var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock, channelCatalogStore: catalog);
 
+        var t0 = clock.GetUtcNow().UtcDateTime.AddHours(-1);
         if (seedMessages)
         {
-            var t0 = new DateTime(2026, 11, 21, 16, 0, 0, DateTimeKind.Utc);
             history.AddMessage(new ChatMessageData
             {
                 Platform = StreamingPlatform.Twitch,
@@ -407,20 +408,20 @@ public sealed class MultiplatformChatTileAppearanceTests
             });
         }
 
-        return new TileFixture(history, bus, historySettings);
+        return new TileFixture(history, bus, historySettings, t0);
     }
 
     private sealed class TileFixture(
         ChatHistoryManager history,
         InMemoryEventBus bus,
-        IChatHistorySettingsProvider historySettings) : IDisposable
+        IChatHistorySettingsProvider historySettings,
+        DateTime start) : IDisposable
     {
         public MultiplatformChatTileViewModel CreateTile(ISettingsStore? uiSettings = null) =>
             new(history, bus, historySettings, uiSettings: uiSettings);
 
         public void SeedWrappingMessages()
         {
-            var start = new DateTime(2026, 11, 21, 16, 0, 0, DateTimeKind.Utc);
             for (var index = 0; index < 60; index++)
             {
                 history.AddMessage(new ChatMessageData

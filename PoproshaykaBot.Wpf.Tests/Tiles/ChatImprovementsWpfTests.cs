@@ -133,9 +133,10 @@ internal sealed class ChatImprovementsWpfTests
     {
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings.json"));
-        using var history = new ChatHistoryManager(settings, bus);
+        var clock = new Support.ManualTimeProvider();
+        using var history = new ChatHistoryManager(settings, bus, timeProvider: clock);
         var store = new BroadcastHistoryStore(null, Path.Combine(_tempDir, "broadcasts.json"), Path.Combine(_tempDir, "sessions.json"));
-        var start = new DateTimeOffset(2026, 11, 23, 12, 0, 0, TimeSpan.Zero);
+        var start = clock.GetUtcNow().AddMinutes(-1);
         history.AddMessage(new()
         {
             Platform = StreamingPlatform.YouTube, ChannelId = "UC1", Channel = "YouTube",
@@ -178,12 +179,13 @@ internal sealed class ChatImprovementsWpfTests
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-div.json"));
         var historySettings = new StaticHistorySettings(new ChatSettings { ShowHistoryInApp = true });
-        using var history = new ChatHistoryManager(settings, bus, historySettings);
+        var clock = new Support.ManualTimeProvider();
+        using var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock);
 
         var stream1 = Guid.NewGuid();
         var stream2 = Guid.NewGuid();
-        var t1 = new DateTime(2026, 11, 21, 15, 0, 0, DateTimeKind.Utc);
-        var t2 = new DateTime(2026, 11, 23, 15, 0, 0, DateTimeKind.Utc);
+        var t2 = clock.GetUtcNow().UtcDateTime.AddHours(-1);
+        var t1 = t2.AddDays(-2);
 
         history.AddMessage(new ChatMessageData
         {
@@ -384,10 +386,11 @@ internal sealed class ChatImprovementsWpfTests
         var bus = new InMemoryEventBus(NullLogger<InMemoryEventBus>.Instance);
         var settings = new SettingsManager(NullLogger<SettingsManager>.Instance, Path.Combine(_tempDir, "settings-cap.json"));
         var historySettings = new StaticHistorySettings(new ChatSettings { ShowHistoryInApp = true });
-        using var history = new ChatHistoryManager(settings, bus, historySettings);
+        var clock = new Support.ManualTimeProvider();
+        using var history = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock);
 
         var streamId = Guid.NewGuid();
-        var start = new DateTime(2026, 11, 23, 12, 0, 0, DateTimeKind.Utc);
+        var start = clock.GetUtcNow().UtcDateTime.AddHours(-1);
         for (var i = 0; i < MultiplatformChatTileViewModel.MaxFeedItems; i++)
         {
             history.AddMessage(new ChatMessageData
@@ -415,7 +418,7 @@ internal sealed class ChatImprovementsWpfTests
         }
 
         // Verify moderation in one YouTube session does not delete another YouTube session of same user
-        using var ytHistory = new ChatHistoryManager(settings, bus, historySettings);
+        using var ytHistory = new ChatHistoryManager(settings, bus, historySettings, timeProvider: clock);
         var scope1 = ChatHistoryScope.ForYouTube("UC1", "live-1", "YT");
         var scope2 = ChatHistoryScope.ForYouTube("UC1", "live-2", "YT");
         ytHistory.ImportHistory(scope1,
